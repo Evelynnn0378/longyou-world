@@ -629,30 +629,52 @@ void main() {
     }})};
   }
   async function fetchChunk(asset, abort) {
-    for (let attempt=0; attempt<2; attempt++) {
+    const source=new URL(asset.file,document.baseURI);
+    const attempts=[[source,16000]];
+    if (source.origin==="https://evelynnn0378.github.io" && source.pathname.startsWith("/longyou-world/")) {
+      const backup=new URL(asset.file,"https://raw.githubusercontent.com/Evelynnn0378/longyou-world/main/docs/");
+      attempts.push([backup,24000]);
+    }
+    attempts.push([source,40000]);
+    let failure;
+    for (const [url,timeout] of attempts) {
       abort.throwIfAborted();
       const controller=new AbortController();
       const cancel=()=>controller.abort();
       abort.addEventListener("abort",cancel,{once:true});
-      const timer=setTimeout(cancel,26000);
+      let timer;
+      const resetTimer=()=>{
+        clearTimeout(timer);
+        timer=setTimeout(cancel,timeout);
+      };
+      resetTimer();
       try {
-        const response=await fetch(asset.file,{
-          signal:controller.signal,priority:"high",
-        });
+        const response=await fetch(url,{signal:controller.signal});
         if (!response.ok) throw new Error("下载失败（"+response.status+"）");
-        const bytes=new Uint8Array(await response.arrayBuffer());
-        if (bytes.length!==asset.bytes) throw new Error("场景数据下载不完整");
+        const reader=response.body.getReader();
+        const bytes=new Uint8Array(asset.bytes);
+        let received=0;
+        resetTimer();
+        for (;;) {
+          const {done,value}=await reader.read();
+          if (done) break;
+          bytes.set(value,received);
+          received+=value.length;
+          resetTimer();
+        }
+        if (received!==bytes.length) throw new Error("场景数据下载不完整");
         return bytes;
       } catch(error) {
-        if (abort.aborted || attempt===1) {
-          if (controller.signal.aborted) throw new Error("网络中断，点击重试");
-          throw error;
-        }
+        const timedOut=controller.signal.aborted;
+        controller.abort();
+        abort.throwIfAborted();
+        failure=timedOut ? new Error("网络中断，点击重试") : error;
       } finally {
         clearTimeout(timer);
         abort.removeEventListener("abort",cancel);
       }
     }
+    throw failure;
   }
 
   async function loadPack(asset, progress) {
