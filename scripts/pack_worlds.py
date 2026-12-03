@@ -10,6 +10,7 @@ import json
 import mmap
 from pathlib import Path
 import re
+import shutil
 import struct
 import tempfile
 import zlib
@@ -21,6 +22,7 @@ from PIL import Image
 MESH_VERTEX = np.dtype([("p", "<f4", 3), ("n", "i1", 4), ("uv", "<f4", 2)])
 WEB_VERTEX = np.dtype([("p", "<u2", 3), ("n", "i1", 4), ("uv", "<u2", 2)])
 IDENTITY = np.eye(4, dtype=np.float32)[None, :, :]
+CHUNK_BYTES = 192 * 1024
 
 BUDGET = {
     "hall": {"plant": 18500, "building": 102000},
@@ -91,6 +93,23 @@ def quantize(values):
     return coords, start.tolist(), span.tolist()
 
 
+def write_chunks(output, slug, content):
+    stamp = hashlib.sha256(content).hexdigest()[:12]
+    name = f"{slug}-{stamp}"
+    folder = output/name
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    for index, start in enumerate(range(0, len(content), CHUNK_BYTES)):
+        chunk = content[start:start+CHUNK_BYTES]
+        filename = f"{index:02}.bin"
+        (folder/filename).write_bytes(chunk)
+        files.append({"file":f"models/{name}/{filename}", "bytes":len(chunk)})
+    for previous in output.glob(slug+"-*"):
+        if previous != folder and previous.is_dir():
+            shutil.rmtree(previous)
+    return {"key":f"models/{name}/bundle", "bytes":len(content), "files":files}
+
+
 class Bundle:
     def __init__(self, output):
         self.output = output
@@ -143,18 +162,14 @@ class Bundle:
     def save(self, slug):
         header = json.dumps({"parts": self.parts, "textures": self.textures, "bytes":len(self.payload)},
                             ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        output = self.output / (slug + ".bin")
         compressed = zlib.compressobj(9)
-        with output.open("wb") as dest:
-            dest.write(compressed.compress(b"LYP2" + struct.pack("<I", len(header)) + header))
-            dest.write(compressed.compress(self.payload))
-            dest.write(compressed.flush())
+        content = (compressed.compress(b"LYP2" + struct.pack("<I", len(header)) + header)
+                   + compressed.compress(self.payload) + compressed.flush())
         roles = Counter()
         for part in self.parts:
             roles[part["mat"].get("seasonRole") or "static"] += part["count"] * part["repeat"] // 3
-        print(f"{slug}: {output.stat().st_size:,} bytes, {len(self.parts)} draw groups, {dict(roles)}", flush=True)
-        content = output.read_bytes()
-        return {"file":f"models/{output.name}?v={hashlib.sha256(content).hexdigest()[:12]}", "bytes":len(content)}
+        print(f"{slug}: {len(content):,} bytes, {len(self.parts)} draw groups, {dict(roles)}", flush=True)
+        return write_chunks(self.output, slug, content)
 
 
 def canopy_card(style, frozen):

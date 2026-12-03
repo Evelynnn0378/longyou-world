@@ -628,10 +628,7 @@ void main() {
       return map[key];
     }})};
   }
-  const chunkSize=192*1024;
-
-  async function fetchChunk(asset, offset, abort) {
-    const end=Math.min(offset+chunkSize,asset.bytes)-1;
+  async function fetchChunk(asset, abort) {
     for (let attempt=0; attempt<2; attempt++) {
       abort.throwIfAborted();
       const controller=new AbortController();
@@ -640,16 +637,11 @@ void main() {
       const timer=setTimeout(cancel,26000);
       try {
         const response=await fetch(asset.file,{
-          headers:{Range:"bytes="+offset+"-"+end},signal:controller.signal,priority:"high",
+          signal:controller.signal,priority:"high",
         });
-        if (response.status===200 && offset===0) {
-          const whole=new Uint8Array(await response.arrayBuffer());
-          if (whole.length===asset.bytes) return whole;
-        }
-        if (response.status!==206 || response.headers.get("Content-Range")!==`bytes ${offset}-${end}/${asset.bytes}`)
-          throw new Error("服务器返回了不完整的场景数据");
+        if (!response.ok) throw new Error("下载失败（"+response.status+"）");
         const bytes=new Uint8Array(await response.arrayBuffer());
-        if (bytes.length!==end-offset+1) throw new Error("场景数据下载不完整");
+        if (bytes.length!==asset.bytes) throw new Error("场景数据下载不完整");
         return bytes;
       } catch(error) {
         if (abort.aborted || attempt===1) {
@@ -665,42 +657,37 @@ void main() {
 
   async function loadPack(asset, progress) {
     const cache=await openModelCache();
-    const cached=await cache?.match(asset.file).catch(()=>null);
+    const cached=await cache?.match(asset.key).catch(()=>null);
     if (cached) {
       try {
         const pack=await decodePack(cached.body);
         progress?.(100);
         return pack;
       } catch {
-        await cache.delete(asset.file).catch(()=>{});
+        await cache.delete(asset.key).catch(()=>{});
       }
     }
     const controller=new AbortController();
-    const first=await fetchChunk(asset,0,controller.signal);
-    let completed=first.length;
-    progress?.(Math.round(100*completed/asset.bytes));
-    const pieces=[first];
-    if (completed<asset.bytes) {
-      let next=1;
-      const read=async()=>{
-        while (next*chunkSize<asset.bytes) {
-          const i=next++;
-          const piece=await fetchChunk(asset,i*chunkSize,controller.signal);
-          pieces[i]=piece;
-          completed+=piece.length;
-          progress?.(Math.round(100*completed/asset.bytes));
-        }
-      };
-      try {
-        await Promise.all([read(),read(),read()]);
-      } catch(error) {
-        controller.abort();
-        throw error;
+    let completed=0, next=0;
+    const pieces=new Array(asset.files.length);
+    const read=async()=>{
+      while (next<asset.files.length) {
+        const i=next++;
+        const piece=await fetchChunk(asset.files[i],controller.signal);
+        pieces[i]=piece;
+        completed+=piece.length;
+        progress?.(Math.round(100*completed/asset.bytes));
       }
+    };
+    try {
+      await Promise.all([read(),read(),read()]);
+    } catch(error) {
+      controller.abort();
+      throw error;
     }
     const compressed=new Blob(pieces,{type:"application/octet-stream"});
     const pack=await decodePack(compressed.stream());
-    cache?.put(asset.file,new Response(compressed)).catch(()=>{});
+    cache?.put(asset.key,new Response(compressed)).catch(()=>{});
     return pack;
   }
   const openModelCache=async()=>{

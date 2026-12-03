@@ -22,15 +22,6 @@ async function hostLocal() {
     try {
       let body=await readFile(path);
       const type=mime[path.split(".").at(-1)]||"application/octet-stream";
-      const range=req.headers.range?.match(/^bytes=(\d+)-(\d+)$/);
-      if (type==="application/octet-stream" && range) {
-        const low=Number(range[1]), high=Math.min(Number(range[2]),body.length-1);
-        if (low>high) { res.writeHead(416).end();return; }
-        res.writeHead(206,{"Content-Type":type,"Content-Length":high-low+1,
-                           "Content-Range":`bytes ${low}-${high}/${body.length}`,
-                           "Cache-Control":"public,max-age=600"}).end(body.subarray(low,high+1));
-        return;
-      }
       if (/^text/.test(type) && req.headers["accept-encoding"]?.includes("gzip")) {
         body=gzipSync(body,{level:6});
         res.setHeader("Content-Encoding","gzip");
@@ -43,7 +34,6 @@ async function hostLocal() {
   return "http://127.0.0.1:"+server.address().port+base;
 }
 const url=site.startsWith("https:")?site:await hostLocal();
-const proxy=site.startsWith("https:") && (process.env.HTTPS_PROXY || process.env.https_proxy);
 
 async function poll(fn, reason, time=45000) {
   const finish=Date.now()+time;
@@ -61,7 +51,6 @@ async function verify(mobile) {
   const chrome=spawn(process.env.CHROME||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",[
     "--headless=new","--disable-extensions","--disable-background-networking","--disable-default-apps",
     "--disable-component-update","--disable-sync","--no-first-run","--remote-debugging-port=0",
-    ...(proxy?["--proxy-server="+new URL(proxy).origin]:[]),
     "--window-size=1336,798","--lang=zh-CN","--user-data-dir="+profile,"about:blank",
   ],{stdio:"ignore"});
   let socket;
@@ -156,7 +145,7 @@ async function verify(mobile) {
     report.first_frame_s=+( (Date.now()-start)/1000 ).toFixed(2);
     const beforeLoad=Array.from(requests.values());
     report.first_frame_transferred_kB=Math.round(beforeLoad.reduce((n,r)=>n+r.bytes,0)/1000);
-    assert(!beforeLoad.some(r=>/\/(?:park|underwater|winter)\.bin|\/gallery\//.test(r.url)));
+    assert(!beforeLoad.some(r=>/\/models\/(?:park|underwater|winter)-|\/gallery\//.test(r.url)));
     if (mobile) {
       const {w,h}=await rect("#world");
       assert(w/h>=1.8 && w>=780,JSON.stringify({w,h}));
@@ -193,7 +182,7 @@ async function verify(mobile) {
     await value("window.longyou.seek('S223')");
     await delay(450);
     await screenshot("park");
-    assert(!Array.from(requests.values()).some(r=>r.url.includes("/winter.bin")));
+    assert(!Array.from(requests.values()).some(r=>r.url.includes("/models/winter-")));
     const winterStart=Date.now();
     await click('[data-season="winter"]');
     await poll(async()=>(await status()).winterReady,"winter frost mesh");
