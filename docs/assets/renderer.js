@@ -628,14 +628,17 @@ void main() {
       return map[key];
     }})};
   }
+  const pagesBase="https://evelynnn0378.github.io/longyou-world/";
+  const rawBase="https://raw.githubusercontent.com/Evelynnn0378/longyou-world/main/docs/";
+  let preferRaw=false;
   async function fetchChunk(asset, abort) {
     const source=new URL(asset.file,document.baseURI);
-    const attempts=[[source,16000]];
-    if (source.origin==="https://evelynnn0378.github.io" && source.pathname.startsWith("/longyou-world/")) {
-      const backup=new URL(asset.file,"https://raw.githubusercontent.com/Evelynnn0378/longyou-world/main/docs/");
-      attempts.push([backup,24000]);
-    }
-    attempts.push([source,40000]);
+    const raw=source.href.startsWith(pagesBase) ? new URL(asset.file,rawBase) : null;
+    const first=raw && preferRaw ? raw : source;
+    const alternate=first===source ? raw : source;
+    const attempts=[[first,16000]];
+    if (alternate) attempts.push([alternate,24000]);
+    attempts.push([first,40000]);
     let failure;
     for (const [url,timeout] of attempts) {
       abort.throwIfAborted();
@@ -663,6 +666,7 @@ void main() {
           resetTimer();
         }
         if (received!==bytes.length) throw new Error("场景数据下载不完整");
+        if (url===alternate) preferRaw=url===raw;
         return bytes;
       } catch(error) {
         const timedOut=controller.signal.aborted;
