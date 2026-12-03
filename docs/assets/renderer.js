@@ -628,6 +628,41 @@ void main() {
       return map[key];
     }})};
   }
+  const chunkSize=192*1024;
+
+  async function fetchChunk(asset, offset, abort) {
+    const end=Math.min(offset+chunkSize,asset.bytes)-1;
+    for (let attempt=0; attempt<2; attempt++) {
+      abort.throwIfAborted();
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      abort.addEventListener("abort",cancel,{once:true});
+      const timer=setTimeout(cancel,26000);
+      try {
+        const response=await fetch(asset.file,{
+          headers:{Range:"bytes="+offset+"-"+end},signal:controller.signal,priority:"high",
+        });
+        if (response.status===200 && offset===0) {
+          const whole=new Uint8Array(await response.arrayBuffer());
+          if (whole.length===asset.bytes) return whole;
+        }
+        if (response.status!==206 || response.headers.get("Content-Range")!==`bytes ${offset}-${end}/${asset.bytes}`)
+          throw new Error("服务器返回了不完整的场景数据");
+        const bytes=new Uint8Array(await response.arrayBuffer());
+        if (bytes.length!==end-offset+1) throw new Error("场景数据下载不完整");
+        return bytes;
+      } catch(error) {
+        if (abort.aborted || attempt===1) {
+          if (controller.signal.aborted) throw new Error("网络中断，点击重试");
+          throw error;
+        }
+      } finally {
+        clearTimeout(timer);
+        abort.removeEventListener("abort",cancel);
+      }
+    }
+  }
+
   async function loadPack(asset, progress) {
     const cache=await openModelCache();
     const cached=await cache?.match(asset.file).catch(()=>null);
@@ -641,42 +676,32 @@ void main() {
       }
     }
     const controller=new AbortController();
-    // An edge may buffer the compressed response before yielding its first chunk.
-    const patience=Math.max(25000,8000+asset.bytes/45);
-    let timer;
-    const refresh=()=>{
-      clearTimeout(timer);
-      timer=setTimeout(()=>controller.abort(),patience);
-    };
-    try {
-      refresh();
-      const response=await fetch(asset.file,{signal:controller.signal,priority:"high"});
-      if (!response.ok || !response.body) throw new Error("网格下载失败（"+response.status+"）");
-      const copy=cache && response.clone();
-      let done=0, reported=0;
-      const counted=response.body.pipeThrough(new TransformStream({
-        transform(chunk, output) {
-          refresh();
-          done+=chunk.byteLength;
-          const percent=Math.min(100,Math.round(100*done/asset.bytes));
-          if (percent>=reported+4 || percent===100) {
-            progress?.(percent);
-            reported=percent;
-          }
-          output.enqueue(chunk);
-        },
-      }));
-      const pack=await decodePack(counted);
-      if (copy) {
-        cache.put(asset.file,copy).catch(()=>{});
+    const first=await fetchChunk(asset,0,controller.signal);
+    let completed=first.length;
+    progress?.(Math.round(100*completed/asset.bytes));
+    const pieces=[first];
+    if (completed<asset.bytes) {
+      let next=1;
+      const read=async()=>{
+        while (next*chunkSize<asset.bytes) {
+          const i=next++;
+          const piece=await fetchChunk(asset,i*chunkSize,controller.signal);
+          pieces[i]=piece;
+          completed+=piece.length;
+          progress?.(Math.round(100*completed/asset.bytes));
+        }
+      };
+      try {
+        await Promise.all([read(),read(),read()]);
+      } catch(error) {
+        controller.abort();
+        throw error;
       }
-      return pack;
-    } catch(error) {
-      if (controller.signal.aborted) throw new Error("网络中断，点击重试");
-      throw error;
-    } finally {
-      clearTimeout(timer);
     }
+    const compressed=new Blob(pieces,{type:"application/octet-stream"});
+    const pack=await decodePack(compressed.stream());
+    cache?.put(asset.file,new Response(compressed)).catch(()=>{});
+    return pack;
   }
   const openModelCache=async()=>{
     try { return await window.caches?.open("longyou-world-models"); }

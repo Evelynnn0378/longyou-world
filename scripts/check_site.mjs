@@ -22,6 +22,15 @@ async function hostLocal() {
     try {
       let body=await readFile(path);
       const type=mime[path.split(".").at(-1)]||"application/octet-stream";
+      const range=req.headers.range?.match(/^bytes=(\d+)-(\d+)$/);
+      if (type==="application/octet-stream" && range) {
+        const low=Number(range[1]), high=Math.min(Number(range[2]),body.length-1);
+        if (low>high) { res.writeHead(416).end();return; }
+        res.writeHead(206,{"Content-Type":type,"Content-Length":high-low+1,
+                           "Content-Range":`bytes ${low}-${high}/${body.length}`,
+                           "Cache-Control":"public,max-age=600"}).end(body.subarray(low,high+1));
+        return;
+      }
       if (/^text/.test(type) && req.headers["accept-encoding"]?.includes("gzip")) {
         body=gzipSync(body,{level:6});
         res.setHeader("Content-Encoding","gzip");
@@ -34,6 +43,7 @@ async function hostLocal() {
   return "http://127.0.0.1:"+server.address().port+base;
 }
 const url=site.startsWith("https:")?site:await hostLocal();
+const proxy=site.startsWith("https:") && (process.env.HTTPS_PROXY || process.env.https_proxy);
 
 async function poll(fn, reason, time=45000) {
   const finish=Date.now()+time;
@@ -51,6 +61,7 @@ async function verify(mobile) {
   const chrome=spawn(process.env.CHROME||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",[
     "--headless=new","--disable-extensions","--disable-background-networking","--disable-default-apps",
     "--disable-component-update","--disable-sync","--no-first-run","--remote-debugging-port=0",
+    ...(proxy?["--proxy-server="+new URL(proxy).origin]:[]),
     "--window-size=1336,798","--lang=zh-CN","--user-data-dir="+profile,"about:blank",
   ],{stdio:"ignore"});
   let socket;
@@ -97,7 +108,7 @@ async function verify(mobile) {
       const next=await status();
       if (next?.world===world && next.error) throw new Error(world+" "+next.error);
       return next?.world===world && next.ready && next.rendered>after && next;
-    },world+" first frame");
+    },world+" first frame",76000);
     const rect=selector=>value(`(() => {
       const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),w:r.width,h:r.height};
