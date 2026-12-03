@@ -641,14 +641,16 @@ void main() {
       }
     }
     const controller=new AbortController();
+    // An edge may buffer the compressed response before yielding its first chunk.
+    const patience=Math.max(25000,8000+asset.bytes/45);
     let timer;
     const refresh=()=>{
       clearTimeout(timer);
-      timer=setTimeout(()=>controller.abort(),16000);
+      timer=setTimeout(()=>controller.abort(),patience);
     };
     try {
       refresh();
-      const response=await fetch(asset.file,{signal:controller.signal});
+      const response=await fetch(asset.file,{signal:controller.signal,priority:"high"});
       if (!response.ok || !response.body) throw new Error("网格下载失败（"+response.status+"）");
       const copy=cache && response.clone();
       let done=0, reported=0;
