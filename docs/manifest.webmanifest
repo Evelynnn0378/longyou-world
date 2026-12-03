@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "龙游世界",
+  "short_name": "龙游",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#203930",
+  "theme_color": "#203930",
+  "icons": [
+    {"src": "assets/icon.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "assets/icon-large.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

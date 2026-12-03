@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>龙游 · 场景工作台</title>
+  <meta name="theme-color" content="#203930">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/scene-data.js"></script>
+  <script defer src="assets/renderer.js"></script>
+  <script defer src="assets/app.js"></script>
+</head>
+<body>
+  <div id="game">
+  <header class="topbar">
+    <div class="identity"><span class="seal" aria-hidden="true">龙</span><h1>龙游<span class="brand-divider">·</span>场景工作台</h1></div>
+    <nav aria-label="场景" class="scene-tabs">
+      <button type="button" data-world="hall" class="current" aria-pressed="true">龙游会馆</button>
+      <button type="button" data-world="park" aria-pressed="false">风息公园</button>
+      <button type="button" data-world="underwater" aria-pressed="false">水下会馆</button>
+      <button type="button" data-world="city" aria-pressed="false">龙游城市</button>
+    </nav>
+    <div class="toplinks">
+      <button type="button" id="toggle-panel" aria-controls="workspace-tools" aria-expanded="false">面板</button>
+    </div>
+  </header>
+  <main id="workspace" class="hide-tools">
+    <section id="stage" aria-label="三维场景展示">
+      <div id="backdrop" aria-hidden="true"></div>
+      <canvas id="world" tabindex="0" hidden aria-label="三维画面。点击进入滑动转向，按 Esc 返回面板。滚轮或双指捏合缩放。"></canvas>
+      <div id="transition" aria-hidden="true"></div>
+      <div class="stage-heading">
+        <span id="world-lede">水镜、悬阶与多重青檐</span>
+        <h2 id="world-title">龙游会馆</h2>
+      </div>
+      <div class="stage-actions">
+        <button id="fullscreen" type="button" title="切换全屏" aria-label="切换全屏">⛶</button>
+      </div>
+      <div id="park-tools" class="park-tools" hidden>
+        <div class="season-select" role="group" aria-label="风息公园四季">
+          <span aria-hidden="true">季节</span>
+          <button type="button" data-season="spring" aria-label="春季" aria-pressed="false">春</button>
+          <button type="button" data-season="summer" aria-label="夏季" aria-pressed="true">夏</button>
+          <button type="button" data-season="autumn" aria-label="秋季" aria-pressed="false">秋</button>
+          <button type="button" data-season="winter" aria-label="冬季" aria-pressed="false">冬</button>
+        </div>
+        <button type="button" id="lookout" title="步行模式，从观光台看向古树冠层" hidden>到观光台仰望 <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="view-controls">
+        <div class="modes" aria-label="相机模式">
+          <button type="button" data-mode="orbit" aria-pressed="true">环视</button>
+          <button type="button" data-mode="walk" aria-pressed="false">步行</button>
+          <button type="button" data-mode="fly" aria-pressed="false">飞行</button>
+        </div>
+        <button type="button" id="reset-view" title="重置当前相机">重置</button>
+      </div>
+      <div class="stage-bottom">
+        <div>
+          <div id="portal-hint" role="status"></div>
+          <div id="help">点画面后滑动转向　滚轮或双指捏合缩放</div>
+        </div>
+        <div id="map-box">
+          <span>北 ↑</span>
+          <canvas id="minimap" width="220" height="148" aria-label="场景通行图，金色圆点是黄木通道，蓝色菱形是传送阵"></canvas>
+        </div>
+      </div>
+      <button type="button" id="lift-call" hidden>乘观光电梯 <kbd>Enter</kbd></button>
+      <button type="button" id="station-call" hidden>使用传送阵 <kbd>Enter</kbd></button>
+      <div class="touch-pad" aria-label="移动">
+        <button type="button" data-hold="w" aria-label="前进">↑</button>
+        <button type="button" data-hold="a" aria-label="向左">←</button>
+        <button type="button" data-hold="s" aria-label="后退">↓</button>
+        <button type="button" data-hold="d" aria-label="向右">→</button>
+      </div>
+      <div class="touch-vertical" aria-label="飞行升降">
+        <button type="button" data-hold="e" aria-label="上升">升</button>
+        <button type="button" data-hold="q" aria-label="下降">降</button>
+      </div>
+      <div id="loader"><span aria-hidden="true"></span><b role="status">正在载入三维场景</b>
+        <button id="retry-load" type="button" hidden>重试</button>
+      </div>
+      <div id="season-loading" hidden><span role="status"></span><button type="button" id="retry-frost" hidden>重试</button></div>
+    </section>
+    <aside id="workspace-tools" aria-label="设定图和场景调试">
+      <div class="aside-head">
+        <div class="aside-tabs" role="group" aria-label="工作台面板">
+          <button id="show-views" type="button" aria-pressed="true">设定图</button>
+          <button id="show-controls" type="button" aria-pressed="false">场景调试</button>
+        </div>
+      </div>
+      <div id="gallery-panel">
+        <div class="gallery-top">
+          <div id="gallery-count"></div>
+          <div class="filters" aria-label="设定图分类">
+            <button type="button" data-filter="all" aria-pressed="true">全部</button>
+            <button type="button" data-filter="wide" aria-pressed="false">整景</button>
+            <button type="button" data-filter="detail" aria-pressed="false">构件</button>
+            <button type="button" data-filter="season" aria-pressed="false" hidden>四季</button>
+            <button type="button" data-filter="sheet" aria-pressed="false" hidden>尺度</button>
+          </div>
+        </div>
+        <div id="image-list"></div>
+      </div>
+      <div id="control-panel" hidden>
+        <label class="slider"><span>视场角</span><output id="fov-value"></output><input id="fov" type="range" min="10" max="100" step="1" value="54"></label>
+        <label class="slider"><span>移动速度</span><output id="speed-value"></output><input id="speed" type="range" min="1" max="15" step=".5" value="4.5"></label>
+        <label class="slider"><span>视角灵敏度</span><output id="turn-value"></output><input id="turn" type="range" min="30" max="110" step="5" value="60"></label>
+        <label class="slider"><span>曝光</span><output id="exposure-value"></output><input id="exposure" type="range" min="-.85" max="1" step=".05" value="0"></label>
+        <label class="toggle"><input id="fog" type="checkbox" checked>远景空气透视</label>
+        <label class="toggle"><input id="textures" type="checkbox" checked>表面纹理</label>
+        <label class="toggle"><input id="shadows" type="checkbox" checked>实时阴影</label>
+        <label class="toggle"><input id="reflections" type="checkbox" checked>会馆水面反射</label>
+        <label class="toggle"><input id="show-map" type="checkbox" checked>显示路线小地图</label>
+        <label class="toggle" id="park-motion-control" hidden><input id="park-motion" type="checkbox" checked>树叶风动与季节天气</label>
+        <div class="readout"><span>相机坐标（米）</span><strong id="coordinates">—</strong><span id="performance">—</span></div>
+        <button type="button" id="export-camera">导出当前相机 JSON</button>
+      </div>
+    </aside>
+  </main>
+  <dialog id="image-dialog" aria-labelledby="dialog-title">
+    <form method="dialog"><button class="dialog-close" aria-label="关闭设定图">×</button></form>
+    <img id="dialog-image" alt="">
+    <div class="dialog-info">
+      <div><h2 id="dialog-title"></h2><p id="dialog-caption"></p></div>
+      <div class="dialog-buttons"><button id="match-camera" type="button">切换至此三维机位</button><a id="open-image" target="_blank" rel="noopener">打开大图 ↗</a></div>
+    </div>
+  </dialog>
+  <dialog id="lift-dialog" aria-labelledby="lift-name">
+    <div class="lift-heading"><h3 id="lift-name">观光电梯</h3><button id="lift-close" type="button" aria-label="关闭楼层选择">×</button></div>
+    <p id="lift-location"></p>
+    <div id="lift-stops" aria-label="目的楼层"></div>
+  </dialog>
+  <dialog id="station-dialog" aria-labelledby="station-name">
+    <form method="dialog"><button class="station-close" aria-label="关闭目的地选择">×</button></form>
+    <h3 id="station-name">莲心传送阵</h3>
+    <p id="station-location"></p>
+    <div id="station-destinations" aria-label="目的地"></div>
+  </dialog>
+  </div>
+  <section id="landscape-gate" aria-labelledby="landscape-title" hidden>
+    <div>
+      <span class="rotate-device" aria-hidden="true">↻</span>
+      <h2 id="landscape-title">横屏游览</h2>
+      <p>请将手机横过来，或尝试全屏进入。</p>
+      <button type="button" id="enter-landscape">横屏进入</button>
+      <p id="landscape-status" aria-live="polite"></p>
+    </div>
+  </section>
+  <noscript>请启用 JavaScript 以游览三维场景。</noscript>
+</body>
+</html>
