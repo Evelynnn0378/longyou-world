@@ -8,10 +8,11 @@
   <meta name="theme-color" content="#203930">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/style.css">
-  <script defer src="assets/scene-data.js"></script>
-  <script defer src="assets/renderer.js"></script>
-  <script defer src="assets/app.js"></script>
+  <link rel="stylesheet" href="assets/style.css?v=2">
+  <script defer src="assets/scene-data.js?v=2"></script>
+  <script defer src="assets/renderer.js?v=2"></script>
+  <script defer src="assets/original.js?v=2"></script>
+  <script defer src="assets/app.js?v=2"></script>
 </head>
 <body>
   <div id="game">
@@ -24,6 +25,7 @@
       <button type="button" data-world="city" aria-pressed="false">龙游城市</button>
     </nav>
     <div class="toplinks">
+      <button type="button" id="open-quality" aria-haspopup="dialog" hidden>画质</button>
       <button type="button" id="toggle-panel" aria-controls="workspace-tools" aria-expanded="false">面板</button>
     </div>
   </header>
@@ -138,6 +140,20 @@
     <h3 id="station-name">莲心传送阵</h3>
     <p id="station-location"></p>
     <div id="station-destinations" aria-label="目的地"></div>
+  </dialog>
+  <dialog id="quality-dialog" aria-labelledby="quality-title" aria-describedby="quality-description">
+    <button type="button" id="close-quality" aria-label="关闭展示精度" hidden>×</button>
+    <h2 id="quality-title">选择展示精度</h2>
+    <p id="quality-description">轻量版适合直接游览。原精度包包含完整网格、原尺寸贴图和公园冬季雾凇。</p>
+    <div class="quality-choices">
+      <button type="button" id="choose-light" autofocus><strong>轻量进入</strong><span>按场景下载</span></button>
+      <button type="button" id="choose-original"><strong>下载原精度包</strong><span id="original-size"></span></button>
+    </div>
+    <div id="quality-download" hidden>
+      <progress id="original-progress" aria-label="原精度资源下载进度" value="0" max="100"></progress>
+      <p id="original-status" role="status"></p>
+      <button type="button" id="retry-original" hidden>继续下载</button>
+    </div>
   </dialog>
   </div>
   <section id="landscape-gate" aria-labelledby="landscape-title" hidden>

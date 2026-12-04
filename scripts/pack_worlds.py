@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import Counter
+from contextlib import contextmanager
 import ctypes
 import hashlib
 from io import BytesIO
@@ -59,6 +60,28 @@ def read_pack(path):
     return packed
 
 
+@contextmanager
+def mesh_data(packed):
+    with tempfile.TemporaryFile() as raw:
+        decoder = zlib.decompressobj()
+        for text in packed.pop("chunks"):
+            raw.write(decoder.decompress(base64.b64decode(text)))
+        raw.write(decoder.flush())
+        if raw.tell() != packed["bytes"] or not decoder.eof:
+            raise ValueError("Incomplete source geometry")
+        raw.flush()
+        with mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            yield data
+
+
+def mesh_arrays(data, part):
+    verts = np.frombuffer(data, MESH_VERTEX,
+                          count=(part["index"]-part["vertex"])//MESH_VERTEX.itemsize, offset=part["vertex"])
+    indices = np.frombuffer(data, "<u4", count=part["count"], offset=part["index"])
+    transforms = np.frombuffer(data, "<f4", count=part["repeat"]*16, offset=part["instance"])
+    return verts, indices, transforms.reshape((-1, 4, 4)).transpose((0, 2, 1))
+
+
 def part_class(world, part):
     mat = part["mat"]
     if world=="park":
@@ -111,8 +134,9 @@ def write_chunks(output, slug, content):
 
 
 class Bundle:
-    def __init__(self, output):
+    def __init__(self, output, original=False):
         self.output = output
+        self.original = original
         self.parts = []
         self.payload = bytearray()
         self.textures = {}
@@ -126,19 +150,23 @@ class Bundle:
         self.payload.extend(delta.T.copy().tobytes())
         return start
 
-    def add(self, verts, indices, transforms, center, material):
-        record = np.empty(len(verts), WEB_VERTEX)
-        record["p"], origin, extent = quantize(verts["p"])
-        record["n"] = verts["n"]
-        record["uv"], uv_origin, uv_extent = quantize(verts["uv"])
+    def add(self, verts, indices, transforms, center, material, bounds=None):
+        if self.original:
+            record = verts
+            layout = {} if bounds is None else {"bounds": bounds}
+        else:
+            record = np.empty(len(verts), WEB_VERTEX)
+            record["p"], origin, extent = quantize(verts["p"])
+            record["n"] = verts["n"]
+            record["uv"], uv_origin, uv_extent = quantize(verts["uv"])
+            layout = {"positionOrigin": origin, "positionExtent": extent,
+                      "uvOrigin": uv_origin, "uvExtent": uv_extent}
         index = indices.astype("<u2" if len(verts)<=65536 else "<u4")
         self.parts.append({
             "vertex": self.put(record), "vertexCount":len(record), "index": self.put(index),
             "instance": self.put(transforms.astype("<f4").transpose(0, 2, 1)),
             "count": len(indices), "repeat": len(transforms), "center": center,
-            "positionOrigin": origin, "positionExtent": extent,
-            "uvOrigin": uv_origin, "uvExtent": uv_extent, "indexBytes": index.dtype.itemsize,
-            "mat": material,
+            "indexBytes": index.dtype.itemsize, "mat": material, **layout,
         })
 
     def texture_images(self, images):
@@ -159,12 +187,17 @@ class Bundle:
             (folder / filename).write_bytes(content)
             self.textures[key] = {"url": "models/textures/" + filename, "mask": key in alpha}
 
-    def save(self, slug):
-        header = json.dumps({"parts": self.parts, "textures": self.textures, "bytes":len(self.payload)},
-                            ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    def compress(self):
+        info = {"parts": self.parts, "textures": self.textures, "bytes":len(self.payload)}
+        if self.original:
+            info["original"] = True
+        header = json.dumps(info, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         compressed = zlib.compressobj(9)
-        content = (compressed.compress(b"LYP2" + struct.pack("<I", len(header)) + header)
-                   + compressed.compress(self.payload) + compressed.flush())
+        return (compressed.compress(b"LYP2" + struct.pack("<I", len(header)) + header)
+                + compressed.compress(self.payload) + compressed.flush())
+
+    def save(self, slug):
+        content = self.compress()
         roles = Counter()
         for part in self.parts:
             roles[part["mat"].get("seasonRole") or "static"] += part["count"] * part["repeat"] // 3
@@ -205,42 +238,31 @@ def add_canopies(bundle, winter, source, matrices):
 def make_world(source, slug, output, reduce, canopies):
     print(f"Reading {slug}", flush=True)
     packed = read_pack(source)
-    with tempfile.TemporaryFile() as raw:
-        decoder = zlib.decompressobj()
-        for text in packed.pop("chunks"):
-            raw.write(decoder.decompress(base64.b64decode(text)))
-        raw.write(decoder.flush())
-        assert raw.tell() == packed["bytes"]
-        raw.flush()
-        bundle = Bundle(output)
-        with mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            for part, goal in zip(packed["parts"], triangle_targets(slug, packed["parts"])):
-                if not goal:
-                    continue
-                verts = np.frombuffer(data, MESH_VERTEX,
-                                      count=(part["index"]-part["vertex"])//24, offset=part["vertex"])
-                indices = np.frombuffer(data, "<u4", count=part["count"], offset=part["index"])
-                transforms = np.frombuffer(data, "<f4", count=part["repeat"]*16, offset=part["instance"])
-                transforms = transforms.reshape((-1,4,4)).transpose((0,2,1))
-                key, mat = part_class(slug, part), part["mat"]
-                preserve = key == "building"
-                error = .18 if preserve else .084 if key in ("plant", "twig", "grass") else .047
-                if (mat.get("movement") == "lift" or mat["name"].startswith("观景") or
-                        mat["alpha"] < .999 or (preserve and mat.get("diff"))):
-                    goal = part["count"] // 3
-                selected, index = compact_mesh(reduce, verts, indices, goal, error, preserve, bool(mat.get("diff")))
-                bundle.add(selected, index, transforms, part["center"], part["mat"])
-                del verts, indices, transforms
-        if slug=="park":
-            winter = Bundle(output)
-            with np.load(canopies) as frames:
-                add_canopies(bundle, winter, packed["parts"], frames)
-            winter.texture_images(packed["textures"])
-            bonus = {"winter":winter.save("winter")}
-        else:
-            bonus = {}
-        bundle.texture_images(packed["textures"])
-        return {slug:bundle.save(slug), **bonus}
+    bundle = Bundle(output)
+    with mesh_data(packed) as data:
+        for part, goal in zip(packed["parts"], triangle_targets(slug, packed["parts"])):
+            if not goal:
+                continue
+            verts, indices, transforms = mesh_arrays(data, part)
+            key, mat = part_class(slug, part), part["mat"]
+            preserve = key == "building"
+            error = .18 if preserve else .084 if key in ("plant", "twig", "grass") else .047
+            if (mat.get("movement") == "lift" or mat["name"].startswith("观景") or
+                    mat["alpha"] < .999 or (preserve and mat.get("diff"))):
+                goal = part["count"] // 3
+            selected, index = compact_mesh(reduce, verts, indices, goal, error, preserve, bool(mat.get("diff")))
+            bundle.add(selected, index, transforms, part["center"], part["mat"])
+            del verts, indices, transforms
+    if slug=="park":
+        winter = Bundle(output)
+        with np.load(canopies) as frames:
+            add_canopies(bundle, winter, packed["parts"], frames)
+        winter.texture_images(packed["textures"])
+        bonus = {"winter":winter.save("winter")}
+    else:
+        bonus = {}
+    bundle.texture_images(packed["textures"])
+    return {slug:bundle.save(slug), **bonus}
 
 
 def manifest(project):
@@ -284,6 +306,8 @@ def main():
     for world in args.worlds:
         packs.update(make_world(args.project/"交互展示"/f"{world}-geometry.js",world,model_folder,kernel,args.canopies))
     spec["packs"] = packs
+    if "original" in previous:
+        spec["original"] = previous["original"]
     scene_manifest.parent.mkdir(parents=True, exist_ok=True)
     scene_manifest.write_text("window.LONGYOU_WORLD="+json.dumps(spec,ensure_ascii=False,separators=(",",":"))+";\n",
                               encoding="utf-8")

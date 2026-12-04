@@ -68,6 +68,20 @@ window.LongyouRenderer = (() => {
       m[c*4+r] = a[r]*b[c*4] + a[r+4]*b[c*4+1] + a[r+8]*b[c*4+2] + a[r+12]*b[c*4+3];
     return m;
   }
+  function frustumPlanes(matrix) {
+    return [0,1,2].flatMap(axis=>[-1,1].map(side=>{
+      const plane=[0,4,8,12].map(i=>matrix[i+3]+side*matrix[i+axis]);
+      const length=Math.hypot(...plane.slice(0,3));
+      return plane.map(value=>value/length);
+    }));
+  }
+  function meshVisible(bounds,planes,lift=0) {
+    if (!bounds) return true;
+    const [lo,hi]=bounds;
+    // Keep room for fish and foliage animation outside the rest-pose box.
+    return planes.every(([x,y,z,w])=>x*(x>=0?hi[0]:lo[0])+y*(y>=0?hi[1]:lo[1])+
+      z*((z>=0?hi[2]:lo[2])+lift)+w>=-2.4);
+  }
   function camera(eye, target, fov, aspect, reflected = false) {
     let forward = norm(diff(target, eye));
     let right = norm(cross(forward, [0,0,1]));
@@ -284,7 +298,7 @@ uniform vec2 uFogRange,uResolution;
 uniform float uRough,uMetal,uAlpha,uEmission,uTileSize,uAmbient,uExposure,uTime;
 uniform float uSeasonBand,uTransmission;
 uniform int uPattern,uPass,uLocalLightCount;
-uniform bool uHasDiffuse,uTextures,uShadowOn,uReflectOn;
+uniform bool uHasDiffuse,uTextures,uShadowOn,uReflectOn,uOriginal;
 uniform highp sampler2DArray uPatterns;
 uniform sampler2D uDiffuse,uShadow,uReflection;
 ` + SEASON_COVERAGE + SKY_COLOR + `
@@ -300,15 +314,22 @@ float pcf(vec3 sunCoord,vec3 n) {
   }
   return vis/9.;
 }
-float surfaceTone(vec3 n) {
+vec2 surfacePattern(vec3 n) {
   vec3 weights=pow(abs(n),vec3(5.));
   weights/=max(.01,weights.x+weights.y+weights.z);
   vec3 p=vWorld/max(.08,uTileSize);
   if (uPattern==1) p.z*=.23;
   float pattern=float(uPattern-1);
-  return dot(weights,vec3(texture(uPatterns,vec3(p.yz,pattern)).r,
-                          texture(uPatterns,vec3(p.xz,pattern)).r,
-                          texture(uPatterns,vec3(p.xy,pattern)).r));
+  return weights.x*texture(uPatterns,vec3(p.yz,pattern)).rg+
+         weights.y*texture(uPatterns,vec3(p.xz,pattern)).rg+
+         weights.z*texture(uPatterns,vec3(p.xy,pattern)).rg;
+}
+vec3 surfaceRelief(vec3 normal,float height) {
+  vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
+  vec3 right=cross(dy,normal),up=cross(normal,dx);
+  float area=dot(dx,right);
+  vec3 gradient=(right*dFdx(height)+up*dFdy(height))*sign(area)/max(abs(area),.000001);
+  return normalize(normal-clamp(.016*gradient,vec3(-.34),vec3(.34)));
 }
 vec3 leafSurface(vec3 n,vec3 view,float visibility,float lambert,vec3 mapColor) {
   float tuft=foliagePatch(vSurfaceWorld*.275+vec3(22.1,5.7,2.1));
@@ -431,6 +452,12 @@ void main() {
     result=mix(deep,refl,fresnel*.79)+vec3(.45,.37,.24)*shine;
     result=mix(result,uHorizon,smoothstep(140.,610.,d));
   } else {
+    vec2 pattern=vec2(.72,.5);
+    bool textured=!seasonalLeaf && uTextures && uPattern>0 && uPattern<9;
+    if (textured) {
+      pattern=surfacePattern(n);
+      if (uOriginal) n=surfaceRelief(n,pattern.g);
+    }
     float lambert=max(0.,dot(n,uSun));
     vec3 sunlight=uLightTint;
     float visibility=pcf(vLight.xyz/vLight.w*.5+.5,n);
@@ -443,7 +470,7 @@ void main() {
     } else {
       vec3 hemispheric=mix(vec3(.67,.78,.74),vec3(.94,1.02,1.08),n.z*.5+.5)*uAmbient;
       vec3 base=uColor*mapColor;
-      if (uTextures && uPattern>0 && uPattern<9) base*=mix(.695,1.137,surfaceTone(n));
+      if (textured) base*=mix(.695,1.137,pattern.r);
       if (uSeasonId>=0 && uSeasonRole>=3) base=weatheredSurface(base,n,lambert,visibility);
       if (uHasMask) {
         lambert=mix(lambert,.40,.28);
@@ -631,7 +658,7 @@ void main() {
   const pagesBase="https://evelynnn0378.github.io/longyou-world/";
   const rawBase="https://raw.githubusercontent.com/Evelynnn0378/longyou-world/main/docs/";
   let preferRaw=false;
-  async function fetchChunk(asset, abort) {
+  async function fetchChunk(asset, abort, onBytes) {
     const source=new URL(asset.file,document.baseURI);
     const raw=source.href.startsWith(pagesBase) ? new URL(asset.file,rawBase) : null;
     const first=raw && preferRaw ? raw : source;
@@ -651,6 +678,7 @@ void main() {
         timer=setTimeout(cancel,timeout);
       };
       resetTimer();
+      onBytes?.(0);
       try {
         const response=await fetch(url,{signal:controller.signal});
         if (!response.ok) throw new Error("下载失败（"+response.status+"）");
@@ -663,6 +691,7 @@ void main() {
           if (done) break;
           bytes.set(value,received);
           received+=value.length;
+          onBytes?.(received);
           resetTimer();
         }
         if (received!==bytes.length) throw new Error("场景数据下载不完整");
@@ -754,6 +783,7 @@ void main() {
       if (!gl) throw new Error("此浏览器未提供 WebGL 2");
       const debug=gl.getExtension("WEBGL_debug_renderer_info");
       this.software=Boolean(debug && /swiftshader|llvmpipe|software/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)));
+      this.anisotropy=gl.getExtension("EXT_texture_filter_anisotropic");
       this.mesh = program(gl,MESH,SURFACE);
       this.shadowProgram = program(gl,MESH,SHADOW);
       this.sky = program(gl,QUAD,SKY);
@@ -764,6 +794,8 @@ void main() {
       this.white = this.texture(null,false);
       this.hallSky = null;
       this.hallSkyReady = false;
+      this.originalSky = null;
+      this.originalPatterns = null;
       this.scenes = new Map();
       this.shadow = null;
       this.reflection = null;
@@ -799,6 +831,74 @@ void main() {
         img.src=url;
       });
     }
+    sharpenTexture(target) {
+      if (!this.anisotropy) return;
+      const gl=this.gl, filter=this.anisotropy;
+      gl.texParameterf(target,filter.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(8,gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
+    async originalSurface(pairs, download) {
+      if (this.originalPatterns) return;
+      const gl=this.gl, {width,height}=pairs[0][0], target=gl.TEXTURE_2D_ARRAY;
+      const texture=gl.createTexture(), scratch=document.createElement("canvas");
+      scratch.width=width;
+      scratch.height=height;
+      const ctx=scratch.getContext("2d",{willReadFrequently:true});
+      const layer=new Uint8Array(width*height*2);
+      gl.bindTexture(target,texture);
+      gl.texStorage3D(target,1+Math.floor(Math.log2(Math.max(width,height))),gl.RG8,width,height,pairs.length);
+      try {
+        for (const [i,pair] of pairs.entries()) {
+          const blobs=await Promise.all(pair.map(asset=>download.get(asset)));
+          for (const [channel,blob] of blobs.entries()) {
+            const image=await createImageBitmap(blob,{colorSpaceConversion:"none"});
+            try {
+              if (image.width!==width || image.height!==height) throw new Error("原始材质尺寸不一致");
+              ctx.drawImage(image,0,0);
+              const pixels=ctx.getImageData(0,0,width,height).data;
+              for(let j=0;j<width*height;j++) layer[2*j+channel]=pixels[4*j];
+            } finally { image.close(); }
+          }
+          download.signal.throwIfAborted();
+          gl.bindTexture(target,texture);
+          gl.texSubImage3D(target,0,0,0,i,width,height,1,gl.RG,gl.UNSIGNED_BYTE,layer);
+        }
+        gl.generateMipmap(target);
+        gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        this.sharpenTexture(target);
+        if (gl.getError()!==gl.NO_ERROR) throw new Error("原始表面贴图无法载入");
+        if (this.originalPatterns) gl.deleteTexture(texture);
+        else this.originalPatterns={texture,width,height};
+      } catch(error) {
+        gl.deleteTexture(texture);
+        throw error;
+      }
+    }
+    async originalImage(asset, download, sky=false) {
+      const blob=await download.get(asset);
+      const gl=this.gl;
+      const image=await createImageBitmap(blob,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
+      let texture;
+      try {
+        download.signal.throwIfAborted();
+        if (image.width!==asset.width || image.height!==asset.height) throw new Error("原始贴图尺寸校验失败");
+        texture=gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D,texture);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        if (sky) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        this.sharpenTexture(gl.TEXTURE_2D);
+        if (gl.getError()!==gl.NO_ERROR) throw new Error("原始贴图无法载入");
+        this.resourceVersion++;
+        return {texture,ready:true,width:image.width,height:image.height};
+      } catch(error) {
+        if (texture) gl.deleteTexture(texture);
+        throw error;
+      } finally { image.close(); }
+    }
     texture(uri,repeat,onReady,lowPriority=false) {
       const gl=this.gl, texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -828,8 +928,14 @@ void main() {
       }
       return texture;
     }
-    makeShadow() {
-      const gl=this.gl, size=Math.min(this.handheld?1024:1536,gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    makeShadow(original) {
+      const gl=this.gl;
+      const size=Math.min(original?(this.handheld || this.software?2048:4096):this.handheld?1024:1536,
+        gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      if (this.shadow) {
+        gl.deleteTexture(this.shadow.depth);
+        gl.deleteFramebuffer(this.shadow.fbo);
+      }
       const depth=gl.createTexture(), fbo=gl.createFramebuffer();
       gl.bindTexture(gl.TEXTURE_2D,depth);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,size,size,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
@@ -843,10 +949,14 @@ void main() {
       gl.readBuffer(gl.NONE);
       const complete=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-      return complete?{depth,fbo,size,slug:null,version:-1}:null;
+      if (complete) return {depth,fbo,size,original,slug:null,version:-1};
+      gl.deleteTexture(depth);
+      gl.deleteFramebuffer(fbo);
+      return null;
     }
-    makeReflection(width,height) {
-      const gl=this.gl, w=Math.max(64,Math.round(width*.43)), h=Math.max(64,Math.round(height*.43));
+    makeReflection(width,height,original) {
+      const gl=this.gl, scale=original ? .60 : .43;
+      const w=Math.max(64,Math.round(width*scale)), h=Math.max(64,Math.round(height*scale));
       if (this.reflection?.w===w && this.reflection?.h===h) return;
       if (this.reflection) {
         gl.deleteTexture(this.reflection.color);
@@ -865,9 +975,10 @@ void main() {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       this.reflection=complete?{color,depth,fbo,w,h}:null;
     }
-    resize() {
-      const limit=this.handheld?760:this.software?1050:1500;
-      const ratio=Math.min(this.handheld?1.0:this.software?.83:1.22,devicePixelRatio||1,
+    resize(original=false) {
+      const limit=original?(this.handheld || this.software?1920:3840):this.handheld?760:this.software?1050:1500;
+      const scale=original?devicePixelRatio||1:this.handheld?1.0:this.software?.83:1.22;
+      const ratio=Math.min(scale,devicePixelRatio||1,
                            limit/Math.max(1,this.canvas.clientWidth,this.canvas.clientHeight));
       const w=Math.max(1,Math.round(this.canvas.clientWidth*ratio)), h=Math.max(1,Math.round(this.canvas.clientHeight*ratio));
       if (this.canvas.width===w && this.canvas.height===h) return false;
@@ -882,26 +993,99 @@ void main() {
         this.hallSky=this.texture(HALL_SKY_IMAGE,true,()=>{ this.hallSkyReady=true; },true);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
       }
+      const scene=this.makeScene(slug,spec,seasonLooks,motion);
+      this.addMeshes(scene,packed);
+      this.scenes.set(slug,scene);
+      return scene;
+    }
+    makeScene(slug,spec,seasonLooks,motion,original=false) {
       const baseLighting={id:-1,light:lightMatrix(spec),fog:rgb(spec.fog),sky:spec.sky.map(rgb),
                           sun:norm(spec.sun),ambient:spec.ambient,tint:spec.underwater?[.50,.83,1.07]:[1.10,1.045,.92]};
       const seasons=slug==="park"?Object.fromEntries(Object.keys(SEASONS).map(name=>
         [name,seasonLighting(spec,name,seasonLooks?.[name])])):null;
       const weather=seasons?Object.fromEntries(Object.keys(WEATHER).map(key=>
         [key,weatherLayout(key,motion,this.reducedParticles?.51:1)])):null;
-      const scene={slug,spec,liftZ:0,solid:[],glass:[],water:[],textures:new Map(),baseLighting,seasons,weather,
+      return {slug,spec,original,liftZ:0,solid:[],glass:[],water:[],textures:new Map(),buffers:[],baseLighting,seasons,weather,
         windAmplitude:motion?.wind?.amplitude_m,lights:new Float32Array((spec.lights||[]).slice(0,10).flat())};
-      this.addMeshes(scene,packed);
-      this.scenes.set(slug,scene);
-      return scene;
+    }
+    disposeOriginal(scene) {
+      scene.disposed=true;
+      const gl=this.gl;
+      for (const part of [...scene.solid,...scene.glass,...scene.water]) gl.deleteVertexArray(part.vao);
+      for (const buffer of scene.buffers) gl.deleteBuffer(buffer);
+      for (const image of scene.textures.values()) gl.deleteTexture(image.texture);
+    }
+    async originalTextures(scene, textures, download, valid) {
+      for (const [key,asset] of Object.entries(textures)) {
+        if (scene.textures.has(key)) continue;
+        if (!valid()) return;
+        const image=await this.originalImage(asset,download);
+        if (!valid()) {
+          this.gl.deleteTexture(image.texture);
+          return;
+        }
+        scene.textures.set(key,image);
+      }
     }
     addMeshes(scene, packed) {
       const gl=this.gl, raw=packed.content;
+      const original=packed.original===true;
+      if (original!==scene.original) throw new Error("资源精度与场景不符");
+      const stride=original?24:14, normalOffset=original?12:6, uvOffset=original?16:10;
+      const coordinateType=original?gl.FLOAT:gl.UNSIGNED_SHORT;
+      const padded=bytes=>Math.ceil(bytes/4)*4;
+      const locationBytes=part=>padded(part.vertexCount*stride)+part.repeat*64;
+      const indexBytes=part=>padded(part.count*part.indexBytes);
       const indices=gl.createBuffer(), attributes=gl.createBuffer();
+      const uploaded=[];
+      gl.bindVertexArray(null);
       gl.bindBuffer(gl.ARRAY_BUFFER,attributes);
-      gl.bufferData(gl.ARRAY_BUFFER,raw.length,gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER,packed.parts.reduce((n,part)=>n+locationBytes(part),0),gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,packed.parts.reduce((n,p)=>n+Math.ceil(p.count*p.indexBytes/4)*4,0),
-                    gl.STATIC_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,packed.parts.reduce((n,part)=>n+indexBytes(part),0),gl.STATIC_DRAW);
+      let vertex=0, index=0;
+      try {
+        for (const part of packed.parts) {
+          const vao=gl.createVertexArray(), instance=vertex+padded(part.vertexCount*stride);
+          uploaded.push(part);
+          part.vao=vao;
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+          gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,index,unfold(raw,part.index,part.count,part.indexBytes));
+          gl.bufferSubData(gl.ARRAY_BUFFER,vertex,unfold(raw,part.vertex,part.vertexCount,stride));
+          gl.bufferSubData(gl.ARRAY_BUFFER,instance,unfold(raw,part.instance,part.repeat,64));
+          gl.enableVertexAttribArray(0);
+          gl.vertexAttribPointer(0,3,coordinateType,!original,stride,vertex);
+          gl.enableVertexAttribArray(1);
+          gl.vertexAttribPointer(1,4,gl.BYTE,true,stride,vertex+normalOffset);
+          gl.enableVertexAttribArray(2);
+          gl.vertexAttribPointer(2,2,coordinateType,!original,stride,vertex+uvOffset);
+          for(let i=0;i<4;i++) {
+            gl.enableVertexAttribArray(3+i);
+            gl.vertexAttribPointer(3+i,4,gl.FLOAT,false,64,instance+16*i);
+            gl.vertexAttribDivisor(3+i,1);
+          }
+          part.offset=index;
+          part.indexType=part.indexBytes===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT;
+          part.seasonMaterial=scene.slug==="park"?seasonMaterial(part.mat):{role:SEASON_ROLE.none,band:0};
+          vertex+=locationBytes(part);
+          index+=indexBytes(part);
+        }
+        const error=gl.getError();
+        if (error!==gl.NO_ERROR) throw new Error("WebGL 网格载入错误 "+error);
+      } catch(error) {
+        for (const part of uploaded) gl.deleteVertexArray(part.vao);
+        gl.deleteBuffer(indices);
+        gl.deleteBuffer(attributes);
+        throw error;
+      } finally { gl.bindVertexArray(null); }
+
+      scene.buffers.push(indices,attributes);
+      for (const part of uploaded) {
+        const {mat}=part;
+        const group=mat.pattern===9?"water":mat.alpha<.999?"glass":"solid";
+        scene[group].push(part);
+      }
       for (const [key, asset] of Object.entries(packed.textures)) {
         let image=this.imageCache.get(asset.url);
         if (!image) {
@@ -911,37 +1095,6 @@ void main() {
         }
         scene.textures.set(key,image);
       }
-      let cursor=0;
-      for(const part of packed.parts) {
-        const {mat}=part, vao=gl.createVertexArray();
-        gl.bindVertexArray(vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER,attributes);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
-        gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,cursor,unfold(raw,part.index,part.count,part.indexBytes));
-        gl.bufferSubData(gl.ARRAY_BUFFER,part.vertex,unfold(raw,part.vertex,part.vertexCount,14));
-        gl.bufferSubData(gl.ARRAY_BUFFER,part.instance,unfold(raw,part.instance,part.repeat,64));
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0,3,gl.UNSIGNED_SHORT,true,14,part.vertex);
-        gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1,4,gl.BYTE,true,14,part.vertex+6);
-        gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2,2,gl.UNSIGNED_SHORT,true,14,part.vertex+10);
-        for(let i=0;i<4;i++) {
-          gl.enableVertexAttribArray(3+i);
-          gl.vertexAttribPointer(3+i,4,gl.FLOAT,false,64,part.instance+16*i);
-          gl.vertexAttribDivisor(3+i,1);
-        }
-        part.vao=vao;
-        part.offset=cursor;
-        part.indexType=part.indexBytes===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT;
-        part.seasonMaterial=scene.slug==="park"?seasonMaterial(mat):{role:SEASON_ROLE.none,band:0};
-        cursor+=Math.ceil(part.count*part.indexBytes/4)*4;
-        const group=mat.pattern===9?"water":mat.alpha<.999?"glass":"solid";
-        scene[group].push(part);
-      }
-      gl.bindVertexArray(null);
-      const error=gl.getError();
-      if (error!==gl.NO_ERROR) throw new Error("WebGL 网格载入错误 "+error);
       this.resourceVersion++;
     }
     bind(unit, texture, type=this.gl.TEXTURE_2D) {
@@ -950,10 +1103,11 @@ void main() {
     }
     geometry(part, u) {
       const gl=this.gl;
-      gl.uniform3fv(u.uPositionOrigin,part.positionOrigin);
-      gl.uniform3fv(u.uPositionExtent,part.positionExtent);
-      gl.uniform2fv(u.uUVOrigin,part.uvOrigin);
-      gl.uniform2fv(u.uUVExtent,part.uvExtent);
+      const {positionOrigin,positionExtent,uvOrigin,uvExtent}=part;
+      gl.uniform3f(u.uPositionOrigin,...(positionOrigin||[0,0,0]));
+      gl.uniform3f(u.uPositionExtent,...(positionExtent||[1,1,1]));
+      gl.uniform2f(u.uUVOrigin,...(uvOrigin||[0,0]));
+      gl.uniform2f(u.uUVExtent,...(uvExtent||[1,1]));
       gl.bindVertexArray(part.vao);
       gl.drawElementsInstanced(gl.TRIANGLES,part.count,part.indexType,part.offset,part.repeat);
     }
@@ -994,13 +1148,16 @@ void main() {
       gl.uniform1i(pr.u.uMask,2);
       gl.uniform1i(pr.u.uSeasonId,lighting.id);
       gl.uniform1f(pr.u.uWindTime,motion.time);
+      const planes=scene.original?frustumPlanes(lighting.light):null;
       for(const part of scene.solid) {
         if (!this.showPart(part,lighting) || part.mat.movement==="fish") continue;
+        const lift=part.mat.movement==="lift" ? scene.liftZ : 0;
+        if (!meshVisible(part.bounds,planes,lift)) continue;
         const mask=this.readyMask(scene,part);
         if (part.mat.mask && !mask) continue;
         this.bindSeason(pr.u,part,lighting);
         this.bindWind(pr.u,part,motion.amplitude);
-        gl.uniform1f(pr.u.uLiftZ,part.mat.movement==="lift" ? scene.liftZ : 0);
+        gl.uniform1f(pr.u.uLiftZ,lift);
         gl.uniform1i(pr.u.uHasMask,Boolean(mask));
         this.bind(2,mask||this.white);
         this.geometry(part,pr.u);
@@ -1014,12 +1171,13 @@ void main() {
       shadow.wind=motion.shadowKey;
     }
     bindSky(uniforms,scene) {
-      const gl=this.gl, useHall=scene.slug==="hall" && this.hallSkyReady;
+      const gl=this.gl, sky=scene.original?this.originalSky?.texture:this.hallSkyReady?this.hallSky:null;
+      const useHall=scene.slug==="hall" && Boolean(sky);
       gl.uniform1i(uniforms.uUseHallSky,useHall);
       gl.uniform1i(uniforms.uParkSeasonSky,scene.slug==="park");
       gl.uniform1i(uniforms.uUnderwater,Boolean(scene.spec.underwater));
       gl.uniform1i(uniforms.uHallSky,5);
-      this.bind(5,useHall?this.hallSky:this.white);
+      this.bind(5,useHall?sky:this.white);
     }
     drawSky(scene, cam, options, lighting) {
       const gl=this.gl, pr=this.sky;
@@ -1098,6 +1256,7 @@ void main() {
       if (scene.lights.length) gl.uniform4fv(u["uLocalLights[0]"],scene.lights);
       gl.uniform1i(u.uPass,inReflection?1:0);
       gl.uniform1i(u.uTextures,options.textures);
+      gl.uniform1i(u.uOriginal,scene.original);
       gl.uniform1i(u.uShadowOn,Boolean(options.shadows && this.shadow));
       gl.uniform1i(u.uReflectOn,Boolean(waterReflection));
       gl.uniform1i(u.uPatterns,0);
@@ -1105,18 +1264,21 @@ void main() {
       gl.uniform1i(u.uMask,2);
       gl.uniform1i(u.uShadow,3);
       gl.uniform1i(u.uReflection,4);
-      this.bind(0,this.patterns,gl.TEXTURE_2D_ARRAY);
+      this.bind(0,scene.original?this.originalPatterns.texture:this.patterns,gl.TEXTURE_2D_ARRAY);
       this.bind(3,this.shadow?.depth||this.white);
       this.bind(4,waterReflection||this.white);
+      const planes=scene.original?frustumPlanes(cam.vp):null;
       const draw=part => {
         if (!this.showPart(part,lighting)) return;
         const {mat}=part;
+        const lift=mat.movement==="lift" ? scene.liftZ : 0;
+        if (!meshVisible(part.bounds,planes,lift)) return;
         const mask=this.readyMask(scene,part);
         if (mat.mask && !mask) return;
         this.bindSeason(u,part,lighting);
         this.bindWind(u,part,motion.amplitude);
         gl.uniform1i(u.uSwim,mat.movement==="fish");
-        gl.uniform1f(u.uLiftZ,mat.movement==="lift" ? scene.liftZ : 0);
+        gl.uniform1f(u.uLiftZ,lift);
         const diffuseAsset=scene.textures.get(mat.diff);
         const diffuse=diffuseAsset?.ready?diffuseAsset.texture:null;
         this.bind(1,diffuse||this.white);
@@ -1157,12 +1319,12 @@ void main() {
       const amplitude=lighting.id>=0 && animation?.enabled ? (scene.windAmplitude?.[season]??WIND_AMPLITUDE[lighting.id]) : 0;
       const motion={amplitude,time:animation?.time??0,shadowKey:"rest"};
       if (amplitude>0) motion.shadowKey=animation.fixed ? "fixed:"+motion.time : Math.floor(motion.time/1.1);
-      if (options.shadows && !this.shadow) this.shadow=this.makeShadow();
+      if (options.shadows && this.shadow?.original!==scene.original) this.shadow=this.makeShadow(scene.original);
       if (options.shadows && this.shadow) this.drawShadow(scene,lighting,motion);
       const cam=camera(eye,target,options.fov,aspect);
       let reflection=null;
       if (options.reflections && scene.water.length && eye[2]>.06) {
-        this.makeReflection(width,height);
+        this.makeReflection(width,height,scene.original);
         if (this.reflection) {
           const {fbo,color,w,h}=this.reflection;
           gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
@@ -1174,5 +1336,5 @@ void main() {
       this.drawScene(scene,cam,width,height,options,scene.slug==="park" && animation?.fixed?animation.time:time,false,reflection,lighting,motion);
     }
   }
-  return {Renderer,loadPack,add,diff,scale,norm,clamp,radians};
+  return {Renderer,loadPack,fetchChunk,decodePack,add,diff,scale,norm,clamp,radians};
 })();

@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 
 const [site, output, requested="desktop"]=process.argv.slice(2);
-if (!site || !output) throw new Error("Usage: node scripts/check_site.mjs [docs or URL] [results folder] [desktop|mobile|both]");
+const original=requested==="original";
+if (!site || !output) throw new Error("Usage: node scripts/check_site.mjs [docs or URL] [results folder] [desktop|mobile|both|original]");
+await mkdir(output,{recursive:true});
 const base="/longyou-world/";
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",
-            webp:"image/webp",png:"image/png",woff2:"font/woff2",webmanifest:"application/manifest+json"};
+            webp:"image/webp",png:"image/png",jpg:"image/jpeg",woff2:"font/woff2",webmanifest:"application/manifest+json"};
 let server;
 async function hostLocal() {
   server=createServer(async(req,res)=>{
@@ -46,7 +48,7 @@ async function poll(fn, reason, time=45000) {
 }
 
 async function verify(mobile) {
-  const label=mobile?"mobile":"desktop";
+  const label=original?"original":mobile?"mobile":"desktop";
   const profile=await mkdtemp(join(tmpdir(),"longyou-pages-"));
   const chrome=spawn(process.env.CHROME||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",[
     "--headless=new","--disable-extensions","--disable-background-networking","--disable-default-apps",
@@ -54,7 +56,7 @@ async function verify(mobile) {
     "--window-size=1336,798","--lang=zh-CN","--user-data-dir="+profile,"about:blank",
   ],{stdio:"ignore"});
   let socket;
-  const report={device:label,url,down_kBps:mobile?95:150,latency_ms:mobile?270:190};
+  const report={device:label,url,down_kBps:original?null:mobile?95:150,latency_ms:original?0:mobile?270:190};
   try {
     const port=await poll(async()=>{
       try { return (await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0]; }
@@ -97,7 +99,7 @@ async function verify(mobile) {
       const next=await status();
       if (next?.world===world && next.error) throw new Error(world+" "+next.error);
       return next?.world===world && next.ready && next.rendered>after && next;
-    },world+" first frame",76000);
+    },world+" first frame",original?180000:76000);
     const rect=selector=>value(`(() => {
       const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),w:r.width,h:r.height};
@@ -124,14 +126,16 @@ async function verify(mobile) {
     const metrics=(width,height,orientation,angle)=>send("Emulation.setDeviceMetricsOverride",
       {width,height,mobile:true,deviceScaleFactor:2,screenOrientation:{type:orientation,angle}});
     const limit=offline=>send("Network.emulateNetworkConditions",{offline,latency:report.latency_ms,
-      downloadThroughput:report.down_kBps*1000,uploadThroughput:45000,connectionType:"cellular3g"});
+      downloadThroughput:original?-1:report.down_kBps*1000,uploadThroughput:original?-1:45000,
+      connectionType:original?"wifi":"cellular3g"});
+    const hasModel=()=>Array.from(requests.values()).some(r=>r.url.includes("/models/"));
+    const hasOriginal=()=>Array.from(requests.values()).some(r=>r.url.includes("/models/original/"));
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable");
-    await limit(false);
+    if (!original) await limit(false);
     if (mobile) {
       await metrics(390,844,"portraitPrimary",0);
       await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
     }
-    const start=Date.now();
     await send("Page.navigate",{url});
     if (mobile) {
       await poll(async()=>(await status())?.landscapeRequired,"portrait gate");
@@ -139,13 +143,32 @@ async function verify(mobile) {
       await screenshot("portrait");
       await metrics(844,390,"landscapePrimary",90);
     }
+    await poll(()=>value("document.querySelector('#quality-dialog')?.open"),"initial quality choice");
+    assert(!hasModel());
+    if (original) {
+      assert.match(await value("document.querySelector('#original-size').textContent"),/\d+ MB/);
+      await screenshot("choice");
+    }
+    const start=Date.now();
+    await click(original?"#choose-original":"#choose-light");
     const before=await ready("hall");
     assert.equal(before.landscapeRequired,false);
+    assert.equal(before.quality,original?"original":"light");
     assert.equal(await gl(),0);
     report.first_frame_s=+( (Date.now()-start)/1000 ).toFixed(2);
     const beforeLoad=Array.from(requests.values());
     report.first_frame_transferred_kB=Math.round(beforeLoad.reduce((n,r)=>n+r.bytes,0)/1000);
     assert(!beforeLoad.some(r=>/\/models\/(?:park|underwater|winter)-|\/gallery\//.test(r.url)));
+    if (original) {
+      const manifest=await value("window.LONGYOU_WORLD.original");
+      assert(hasOriginal());
+      assert.equal(before.triangles,manifest.models.hall.triangles);
+      assert.equal(before.patternSize,1024);
+      report.bundle_MB=+(manifest.bytes/1e6).toFixed(2);
+      report.hall_triangles=before.triangles;
+    } else {
+      assert(!hasOriginal());
+    }
     if (mobile) {
       const {w,h}=await rect("#world");
       assert(w/h>=1.8 && w>=780,JSON.stringify({w,h}));
@@ -177,20 +200,28 @@ async function verify(mobile) {
     }
     const parkStart=Date.now(), hallFrames=(await status()).rendered;
     await click('[data-world="park"]');
-    await ready("park",hallFrames);
+    const park=await ready("park",hallFrames);
     report.park_s=+((Date.now()-parkStart)/1000).toFixed(2);
     await value("window.longyou.seek('S223')");
     await delay(450);
     await screenshot("park");
     assert(!Array.from(requests.values()).some(r=>r.url.includes("/models/winter-")));
+    if (original) {
+      assert.equal(park.triangles,await value("window.LONGYOU_WORLD.original.models.park.triangles"));
+      report.park_triangles=park.triangles;
+    }
     const winterStart=Date.now();
     await click('[data-season="winter"]');
-    await poll(async()=>(await status()).winterReady,"winter frost mesh");
+    await poll(async()=>(await status()).winterReady,"winter frost mesh",original?180000:45000);
     report.frost_s=+((Date.now()-winterStart)/1000).toFixed(2);
     await delay(850);
     assert.equal(await gl(),0);
     assert.equal(await value("window.longyou.motion.status().effect"),"snow");
     await screenshot("winter");
+    if (original) {
+      report.frost_triangles=(await status()).triangles-park.triangles;
+      assert.equal(report.frost_triangles,await value("window.LONGYOU_WORLD.original.models.winter.triangles"));
+    }
     if (mobile) {
       await click('[data-mode="fly"]');
       const z=(await status()).camera.eye[2], up=await rect('[data-hold="e"]');
@@ -220,12 +251,17 @@ async function verify(mobile) {
       const s=await status();return s.place==="city" && s.ready && s;
     },"city window");
     assert.equal(city.world,"park");
+    assert.equal(city.triangles,(await status()).triangles);
     await screenshot("city");
     const waterStart=Date.now();
     await click('[data-world="underwater"]');
-    await ready("underwater",city.rendered);
+    const underwater=await ready("underwater",city.rendered);
     report.underwater_s=+((Date.now()-waterStart)/1000).toFixed(2);
     assert.equal(await gl(),0);
+    if (original) {
+      assert.equal(underwater.triangles,await value("window.LONGYOU_WORLD.original.models.underwater.triangles"));
+      report.underwater_triangles=underwater.triangles;
+    }
     await delay(350);
     await screenshot("underwater");
     if (mobile) {
@@ -243,17 +279,37 @@ async function verify(mobile) {
     assert(Array.from(requests.values()).some(r=>r.url.includes("/gallery/")));
     assert.equal(await gl(),0);
     await poll(()=>value("!!navigator.serviceWorker?.controller"),"offline cache ready");
+    if (original) await poll(async()=>(await status()).originalCached,"original package cached",180000);
     await limit(true);
     const previousPage=await value("performance.timeOrigin");
     await send("Page.reload");
     await poll(async()=>(await value("performance.timeOrigin"))!==previousPage,"new offline document");
-    await ready("hall");
+    const revisited=await ready("hall");
+    assert.equal(revisited.quality,before.quality);
+    assert.equal(revisited.triangles,before.triangles);
     assert.equal(await gl(),0);
     await value('document.querySelector(\'[data-world="park"]\').click()');
     await ready("park");
     await value('document.querySelector(\'[data-season="winter"]\').click()');
     await poll(async()=>(await status()).winterReady,"cached frost offline");
     await limit(false);
+    if (original) {
+      const existing=await status();
+      await click("#open-quality");
+      await click("#choose-light");
+      const lightweight=await ready("park",existing.rendered);
+      assert.equal(lightweight.quality,"light");
+      assert.deepEqual(lightweight.camera,existing.camera);
+      await click("#open-quality");
+      await click("#choose-original");
+      const upgraded=await ready("park",lightweight.rendered);
+      assert.equal(upgraded.quality,"original");
+      assert.deepEqual(upgraded.camera,lightweight.camera);
+      assert.equal(await gl(),0);
+      report.live_quality_switch=true;
+    } else {
+      assert(!hasOriginal());
+    }
     report.offline_revisit=true;
     assert.deepEqual(errors,[]);
     await writeFile(join(output,label+".json"),JSON.stringify(report,null,2)+"\n");
@@ -267,7 +323,7 @@ async function verify(mobile) {
 }
 try {
   if (requested!=="mobile") await verify(false);
-  if (requested!=="desktop") await verify(true);
+  if (requested==="both" || requested==="mobile") await verify(true);
 } finally {
   server?.close();
 }

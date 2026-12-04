@@ -8,9 +8,12 @@
 
 ## 资源
 
-程序首次只加载当前场景。会馆三维网格约 0.81 MB，公园网格约 1.87 MB，冬季雾凇约 0.56 MB，水下会馆约 0.41 MB。图片按需加载。浏览器允许缓存时，访问过的场景可在断网后再次游览。
+首次打开时可以选择「轻量进入」或「下载原精度包」，之后可在顶栏「画质」切换。浏览器会记住选择。
 
-上线版采用轻量网格与 WebP 设定图。完整可编辑数模和原尺寸图册保存在制作目录。
+- 轻量版按场景下载精简的网格。会馆约 0.81 MB，公园约 1.87 MB，冬季雾凇约 0.56 MB，水下会馆约 0.41 MB。
+- 原精度包约 164 MB，包含原始网页模型的完整三角面、原尺寸树木与建筑立面贴图、1024 × 1024 材质纹理及冬季雾凇。当前场景优先加载，其余场景随后下载到浏览器缓存。切回轻量会停止剩余的原精度下载。
+
+设定图按需加载。浏览器允许缓存时，已下载的场景可以断网重访。完整可编辑数模和原尺寸图册保存在制作目录。
 
 ## 从制作目录更新
 
@@ -26,7 +29,9 @@ clang++ -O3 -std=c++17 -shared -I scripts/vendor/meshoptimizer \
   --python scripts/collect_canopies.py -- "$longyou_build/canopies.npz"
 python3 scripts/pack_worlds.py "$project" docs --simplifier "$longyou_build/simplify.dylib" \
   --canopies "$longyou_build/canopies.npz"
-node scripts/check_site.mjs docs "$longyou_build"
+python3 scripts/pack_original.py "$project" docs
+node scripts/check_site.mjs docs "$longyou_build" desktop
+node scripts/check_site.mjs docs "$longyou_build" original
 ```
 
 GitHub Pages 从 `main` 的 `docs/` 发布。[GitHub Pages 发布说明](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)

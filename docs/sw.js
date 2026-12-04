@@ -1,9 +1,9 @@
 "use strict";
 
-const SHELL="longyou-world-shell-v1";
+const SHELL="longyou-world-shell-v2";
 const IMAGES="longyou-world-images-v1";
 const scope=new URL(self.registration.scope);
-const shell=["./","assets/style.css","assets/scene-data.js","assets/renderer.js","assets/app.js"];
+const shell=["./",...['style.css','scene-data.js','renderer.js','original.js','app.js'].map(name=>"assets/"+name+"?v=2")];
 
 self.addEventListener("install",event=>{
   event.waitUntil(caches.open(SHELL).then(cache=>cache.addAll(shell)).then(()=>self.skipWaiting()));
@@ -43,6 +43,6 @@ self.addEventListener("fetch",event=>{
   else if (/^(?:models\/textures|preview|gallery)\/[^/]+\.webp$/.test(path) ||
            path==="assets/font/LongyouSong.woff2" || path==="assets/hall-sky.webp")
     event.respondWith(imageResponse(request));
-  else if (/^assets\/(?:style\.css|(?:app|renderer|scene-data|surface-maps)\.js)$/.test(path))
+  else if (/^assets\/(?:style\.css|(?:app|renderer|scene-data|original|surface-maps)\.js)$/.test(path))
     event.respondWith(shellResponse(request,false));
 });

@@ -10,6 +10,8 @@
   const height = 1.67;
   const fovPreference = 54;
   const storageKey = "longyou-pages-v1";
+  const qualityKey = "longyou-quality-v2";
+  const edition = window.LongyouOriginalDownloads ? data?.original : null;
   const seasonNames = Object.freeze({spring:"春季",summer:"夏季",autumn:"秋季",winter:"冬季"});
   const motionPreference=matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer=matchMedia("(any-pointer: fine)");
@@ -33,6 +35,15 @@
       if (typeof saved[key]==="boolean") options[key]=saved[key];
   } catch {}
   const keys=new Set(), worldLoads=new Map(), navigationBounds=new WeakMap();
+  let quality=edition ? null : "light", originalDownload=null, originalScene=null;
+  let entered=false, sceneRun=0, qualityFrame=0;
+  if (edition) {
+    try {
+      const saved=localStorage.getItem(qualityKey);
+      if (saved==="light") quality="light";
+      if (saved===edition.id) quality="original";
+    } catch {}
+  }
   let renderer=null, active=null, activeSlug="hall", activePlace=null, mode="orbit", filter="all", chosen=null;
   let orbit={target:[0,0,0],distance:100,yaw:0,pitch:.4};
   let walker={foot:[0,0,0],yaw:0,pitch:0}, fly={eye:[0,0,0],yaw:0,pitch:0};
@@ -41,7 +52,7 @@
   let parkTime=0, parkFixed=false;
   let switching=false, dirty=true, lastResource=-1, lastTime=0, lastDraw=0, lastUI=0;
   let latestResult="", rendered=0, fpsCounter=0, fpsStart=0, fps=0;
-  let initialError=null, retry=null, winterTask=null, winterNotice="", winterFailed=false, booted=false;
+  let initialError=null, retry=null, winterNotice="", winterFailed=false, booted=false;
   try {
     if (!data) throw new Error("场景清单未找到");
     renderer=new Renderer(canvas,handheld);
@@ -92,6 +103,9 @@
       touchPoint=pinch=null;
       for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
       exitFreeLook();
+    } else if (!entered && data) {
+      if (quality) startWorld();
+      else openQuality();
     }
     lastTime=0;
     touch();
@@ -186,23 +200,28 @@
     return true;
   }
   function loadWinter() {
-    if (!active || active.slug!=="park" || active.winterLoaded || winterTask) return;
+    if (!active || active.slug!=="park" || active.winterLoaded || active.winterTask) return;
     const scene=active;
     function notice(message,error=false) {
+      if (scene!==active) return;
       winterNotice=message;
       winterFailed=error;
       refreshParkTools();
     }
     notice("正在载入雾凇");
-    winterTask=loadPack(data.packs.winter,percent=>notice("正在载入雾凇 · "+percent+"%")).then(pack=>{
-      renderer.addMeshes(scene,pack);
+    const download=scene.original ? originalDownload : null;
+    const progress=percent=>notice("正在载入雾凇 · "+percent+"%");
+    const task=download
+      ? loadOriginalMeshes(scene,"winter",download,()=>!scene.disposed && !download.signal.aborted,progress)
+      : loadPack(data.packs.winter,progress).then(pack=>renderer.addMeshes(scene,pack));
+    scene.winterTask=task.then(()=>{
       scene.winterLoaded=true;
       notice("");
       touch();
     }).catch(()=>{
-      notice("雾凇下载中断",true);
+      if (!download?.signal.aborted) notice("雾凇下载中断",true);
     }).finally(()=>{
-      winterTask=null;
+      scene.winterTask=null;
     });
   }
   function goLookout() {
@@ -277,60 +296,184 @@
     $("retry-load").hidden=!error;
     if (message) element.querySelector("b").textContent=message;
   }
-  async function getScene(slug) {
-    if (!renderer) return null;
+  const megabytes=bytes=>Math.round(bytes/1000000)+" MB";
+  function refreshQuality() {
+    if (!edition) return;
+    const download=originalDownload;
+    const percent=Math.min(100,Math.floor(100*(download?.bytes||0)/edition.bytes));
+    $("open-quality").textContent=handheld ? "画质" : quality==="original"
+      ? download?.prepared ? "原精度" : "原精度 · "+percent+"%"
+      : "画质";
+    $("close-quality").hidden=!entered;
+    $("choose-light").firstElementChild.textContent=quality==="original" ? "切回轻量" : "轻量进入";
+    $("choose-original").disabled=quality==="original" && entered;
+    $("choose-original").firstElementChild.textContent=download?.prepared ? "原精度已启用" : "下载原精度包";
+    $("original-size").textContent=megabytes(edition.bytes)+" · 逐场景启用";
+    $("quality-download").hidden=!download;
+    if (!download) return;
+    $("original-progress").value=percent;
+    $("retry-original").hidden=!download.error || download.warming || download.storageBlocked;
+    const status=$("original-status");
+    const message=download.storageBlocked ? "浏览器无法保存资源。当前场景仍可加载，其他场景按需获取。" :
+      download.prepared ? "资源包已保存在此浏览器。" :
+      download.warming ? "正在下载其余场景 · "+megabytes(download.bytes)+" / "+megabytes(edition.bytes) :
+      download.error ? "下载中断，已保存的部分会继续使用。" :
+      "正在准备当前场景 · "+megabytes(download.bytes)+" / "+megabytes(edition.bytes);
+    if (status.textContent!==message) status.textContent=message;
+  }
+  function queueQualityUpdate() {
+    if (qualityFrame) return;
+    qualityFrame=requestAnimationFrame(()=>{
+      qualityFrame=0;
+      refreshQuality();
+    });
+  }
+  function openQuality() {
+    if (!edition || liftMoving || $("game").inert || $("quality-dialog").open) return;
+    exitFreeLook();
+    refreshQuality();
+    $("quality-dialog").showModal();
+  }
+  function chooseQuality(next) {
+    const changed=quality!==next;
+    quality=next;
+    try { localStorage.setItem(qualityKey,next==="original" ? edition.id : "light"); }
+    catch {}
+    $("quality-dialog").close();
+    if (next==="light" && originalDownload) {
+      originalDownload.stop();
+      originalDownload=null;
+    }
+    if (next==="original") {
+      options.textures=true;
+      $("textures").checked=true;
+      save();
+    }
+    refreshQuality();
+    if (!entered) startWorld();
+    else if (changed) changeWorld(activePlace||activeSlug,null,true);
+  }
+  function startWorld() {
+    entered=true;
+    refreshQuality();
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+    changeWorld(pendingParkLink?"park":"hall");
+  }
+
+  async function loadOriginalMeshes(scene,slug,download,valid,progress) {
+    const {meshes,textures}=edition.models[slug];
+    const uploading=async()=>{
+      const first=scene.originalBatches[slug]||0;
+      for (let i=first;i<meshes.length;i++) {
+        if (!valid()) return;
+        const batch=await download.mesh(meshes[i]);
+        if (!valid()) return;
+        renderer.addMeshes(scene,batch);
+        scene.originalBatches[slug]=i+1;
+        progress?.(Math.floor(100*(i+1)/meshes.length));
+        // Give input and progress a chance to paint between large GPU uploads.
+        await nextFrame();
+      }
+    };
+    await Promise.all([uploading(),renderer.originalTextures(scene,textures,download,valid)]);
+  }
+  async function getOriginalScene(slug,valid,progress) {
+    if (originalScene?.slug===slug) return originalScene;
+    if (originalScene) {
+      renderer.disposeOriginal(originalScene);
+      originalScene=null;
+    }
+    const download=originalDownload ??= new window.LongyouOriginalDownloads(edition,queueQualityUpdate);
+    const spec=data[slug];
+    const scene=renderer.makeScene(slug,spec.render,spec.seasonLooks,spec.motion,true);
+    scene.originalBatches={};
+    const current=()=>valid() && !scene.disposed && !download.signal.aborted;
+    try {
+      const surfaces=renderer.originalSurface(edition.patterns,download);
+      const sky=slug==="hall" && !renderer.originalSky
+        ? renderer.originalImage(edition.sky,download,true).then(image=>{ renderer.originalSky=image; }) : null;
+      await Promise.all([surfaces,sky,loadOriginalMeshes(scene,slug,download,current,progress)]);
+      if (!current()) throw new DOMException("Scene changed","AbortError");
+      originalScene=scene;
+      return scene;
+    } catch(error) {
+      renderer.disposeOriginal(scene);
+      throw error;
+    }
+  }
+  async function getLightScene(slug,progress) {
     if (!worldLoads.has(slug)) {
-      const spec=data[slug], label=spec.render.label;
-      const promise=loadPack(data.packs[slug],percent=>setBusy("正在载入"+label+" · "+percent+"%"))
+      const spec=data[slug];
+      const promise=loadPack(data.packs[slug],progress)
         .then(pack=>renderer.load(slug,pack,spec.render,spec.seasonLooks,spec.motion));
       worldLoads.set(slug,promise);
       promise.catch(() => worldLoads.delete(slug));
     }
     return worldLoads.get(slug);
   }
-  async function changeWorld(slug,arrive=null) {
+  async function changeWorld(slug,arrive=null,keepView=false) {
     const destination=slug;
     const room=slug==="city" ? cityRoom() : null;
     if (room) {
       slug="park";
       arrive=placePose(room);
     }
-    if (!data?.[slug] || switching) return;
+    if (!data?.[slug] || !entered || (switching && !keepView)) return;
+    const run=++sceneRun;
+    const valid=()=>run===sceneRun;
+    const original=quality==="original";
     switching=true;
-    retry=()=>changeWorld(destination,arrive);
+    retry=()=>changeWorld(destination,arrive,keepView);
     exitFreeLook();
     const spec=data[slug], previous=activeSlug;
     const transition=$("transition");
-    if (arrive) transition.classList.add("cover");
-    if (!renderer?.scenes.has(slug) && !initialError) setBusy("正在载入"+spec.render.label);
+    const cabin=active?.slug===slug?active.liftZ:undefined;
+    const modelReady=original ? originalScene?.slug===slug : renderer?.scenes.has(slug);
+    const label="正在载入"+spec.render.label+(original?"原精度资源":"");
+    if (arrive && !keepView) transition.classList.add("cover");
+    if (!modelReady && !initialError) setBusy(label);
     activeSlug=slug;
     activePlace=room ? "city" : null;
     lookout=slug==="park"?findLookout(spec):null;
+    winterNotice="";
+    winterFailed=false;
     refreshParkTools();
-    chosen=null;
-    filter="all";
-    if ($("lift-dialog").open) $("lift-dialog").close();
-    if ($("station-dialog").open) $("station-dialog").close();
-    $("lift-call").hidden=true;
-    $("station-call").hidden=true;
-    showWorldLabel();
-    if (!renderer?.scenes.has(slug))
+    if (!modelReady)
       $("backdrop").style.backgroundImage='url("'+imageUrl(room?.views[0] || spec.views.find(v=>v.entry) || spec.views[0],true)+'")';
-    $("portal-hint").textContent="";
-    $("image-dialog").open && $("image-dialog").close();
-    renderGallery();
-    if (arrive || mode==="walk") {
-      changeMode("walk");
-      placeWalker(spec,arrive);
-      if (room) setFov(room.fov);
-    } else {
-      sceneCamera();
-      if (mode==="fly") changeMode("fly",true);
+    if (!keepView) {
+      chosen=null;
+      filter="all";
+      if ($("lift-dialog").open) $("lift-dialog").close();
+      if ($("station-dialog").open) $("station-dialog").close();
+      $("lift-call").hidden=true;
+      $("station-call").hidden=true;
+      $("portal-hint").textContent="";
+      if ($("image-dialog").open) $("image-dialog").close();
+      renderGallery();
+      if (arrive || mode==="walk") {
+        changeMode("walk");
+        placeWalker(spec,arrive);
+        if (room) setFov(room.fov);
+      } else {
+        sceneCamera();
+        if (mode==="fly") changeMode("fly",true);
+      }
+      insideStation=Boolean(currentStation(true));
     }
-    insideStation=Boolean(currentStation(true));
+    showWorldLabel();
     try {
       if (initialError) throw initialError;
-      active=await getScene(slug);
+      if (!original && originalScene) {
+        renderer.disposeOriginal(originalScene);
+        originalScene=null;
+      }
+      const progress=percent=>{
+        if (valid()) setBusy(label+" · "+percent+"%");
+      };
+      const scene=await (original?getOriginalScene(slug,valid,progress):getLightScene(slug,progress));
+      if (!valid()) return;
+      active=scene;
+      if (keepView && cabin!==undefined) active.liftZ=cabin;
       setBusy("");
       canvas.hidden=false;
       latestResult="ready";
@@ -339,21 +482,25 @@
         booted=true;
         enhance();
       }
+      if (original) originalDownload.prefetch();
       if (arrive) await nextFrame();
     } catch(error) {
+      if (!valid()) return;
       active=null;
       canvas.hidden=true;
       latestResult=String(error.message||error);
-      setBusy(initialError ? "需要支持 WebGL 2 的现代浏览器。" : "场景下载失败，可重试。",true);
+      const message=initialError ? "需要支持 WebGL 2 的现代浏览器。" : original
+        ? "原精度资源载入中断。可以重试，或从画质切回轻量。" : "场景下载失败，可重试。";
+      setBusy(message,true);
     } finally {
-      switching=false;
-      refreshParkTools();
-      if (arrive) {
-        requestAnimationFrame(() => transition.classList.remove("cover"));
-        stage.dataset.crossed=previous+"-"+(activePlace||slug);
+      if (valid()) {
+        switching=false;
+        refreshParkTools();
+        if (transition.classList.contains("cover")) requestAnimationFrame(()=>transition.classList.remove("cover"));
+        if (arrive && !keepView) stage.dataset.crossed=previous+"-"+(activePlace||slug);
+        touch();
+        applyParkLink();
       }
-      touch();
-      applyParkLink();
     }
   }
   function showWorldLabel() {
@@ -517,7 +664,7 @@
     return true;
   }
   function stepMotion(dt) {
-    if (switching || liftMoving || $("lift-dialog").open || $("station-dialog").open || !active || mode==="orbit") return;
+    if (switching || liftMoving || dialogOpen() || !active || mode==="orbit") return;
     let advance=Number(keys.has("w")||keys.has("arrowup"))-Number(keys.has("s")||keys.has("arrowdown"));
     let strafe=Number(keys.has("d")||keys.has("arrowright"))-Number(keys.has("a")||keys.has("arrowleft"));
     let rise=Number(keys.has("e"))-Number(keys.has("q"));
@@ -754,7 +901,7 @@
     const cam=getCamera();
     let changed=dirty;
     if (renderer && active && !switching) {
-      const resize=renderer.resize();
+      const resize=renderer.resize(active.original);
       const resources=renderer.resourceVersion!==lastResource;
       const park=activeSlug==="park";
       const playing=park && options.motion && !parkFixed;
@@ -939,6 +1086,17 @@
   $("reset-view").onclick=()=>changeMode(mode,true);
   $("show-controls").onclick=()=>setPanel(true);
   $("show-views").onclick=()=>setPanel(false);
+  $("open-quality").hidden=!edition;
+  $("open-quality").onclick=openQuality;
+  $("close-quality").onclick=()=>$("quality-dialog").close();
+  $("choose-light").onclick=()=>chooseQuality("light");
+  $("choose-original").onclick=()=>chooseQuality("original");
+  $("retry-original").onclick=()=>originalDownload?.prefetch();
+  $("quality-dialog").addEventListener("cancel",event=>{
+    if (entered) return;
+    event.preventDefault();
+    chooseQuality("light");
+  });
   $("match-camera").onclick=()=>{
     if (chosen) matchView(chosen);
     $("image-dialog").close();
@@ -962,7 +1120,6 @@
   $("retry-load").onclick=()=>initialError?location.reload():retry?.();
   $("retry-frost").onclick=loadWinter;
   portrait.addEventListener("change",updateOrientation);
-  updateOrientation();
   canvas.addEventListener("webglcontextlost",event=>{
     event.preventDefault();
     active=null;
@@ -1023,7 +1180,13 @@
     status() { return {world:activeSlug,place:activePlace,mode,ready:latestResult==="ready"&&!switching,rendered,
       foot:[...walker.foot],camera:getCamera(),orbitDistance:orbit.distance,fov:options.fov,portal:stage.dataset.crossed,
       season:activeSlug==="park"?options.season:null,error:latestResult!=="ready"?latestResult:"",
-      winterReady:Boolean(active?.winterLoaded),landscapeRequired:$("game").inert,fps}; },
+      winterReady:Boolean(active?.winterLoaded),landscapeRequired:$("game").inert,fps,
+      quality:active ? active.original ? "original" : "light" : null,
+      qualityChoice:quality, assetBytes:originalDownload?.bytes||0,
+      originalCached:Boolean(originalDownload?.prepared),
+      triangles:active ? [...active.solid,...active.glass,...active.water].reduce((sum,p)=>sum+p.count*p.repeat/3,0) : 0,
+      patternSize:active?.original ? renderer.originalPatterns?.width : 128,
+      canvas:[canvas.width,canvas.height]}; },
     seek(id) {
       const spec=world();
       const view=spec && [...spec.views,...(spec.seasonalViews || []),...(spec.cityRoom?.views || [])].find(view=>view.id===id);
@@ -1057,8 +1220,13 @@
   });
 
   pendingParkLink=linkedParkView();
-  if (data) changeWorld(pendingParkLink?"park":"hall");
-  else setBusy("场景清单下载失败，可重试。",true);
+  if (!data) setBusy("场景清单下载失败，可重试。",true);
+  else if (!quality) {
+    const spec=data[pendingParkLink?"park":"hall"];
+    $("backdrop").style.backgroundImage='url("'+imageUrl(spec.views.find(v=>v.entry)||spec.views[0],true)+'")';
+    setBusy("");
+  }
+  updateOrientation();
   requestAnimationFrame(frame);
 
   function enhance() {
@@ -1068,7 +1236,5 @@
     script.fetchPriority="low";
     script.onload=()=>renderer.loadPatterns(window.SURFACE_MAPS || []);
     document.head.append(script);
-    if ("serviceWorker" in navigator)
-      navigator.serviceWorker.register("sw.js").catch(()=>{});
   }
 })();
