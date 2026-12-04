@@ -8,11 +8,41 @@
   <meta name="theme-color" content="#203930">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/style.css?v=2">
-  <script defer src="assets/scene-data.js?v=2"></script>
-  <script defer src="assets/renderer.js?v=2"></script>
-  <script defer src="assets/original.js?v=2"></script>
-  <script defer src="assets/app.js?v=2"></script>
+  <link rel="stylesheet" href="assets/style.css?v=3">
+  <script>
+(() => {
+  const entries = ["assets/scene-data.js?v=3","assets/renderer.js?v=3","assets/original.js?v=3","assets/app.js?v=3"];
+  const worker = navigator.serviceWorker;
+  const registration = worker?.register('./sw.js').catch(() => null);
+  const controlled = worker && !worker.controller ? new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      worker.removeEventListener('controllerchange', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 1400);
+    worker.addEventListener('controllerchange', finish, {once:true});
+    registration.then(result => { if (!result || worker.controller) finish(); });
+  }) : Promise.resolve();
+  const parsed = document.readyState === 'loading' ? new Promise(resolve => {
+    document.addEventListener('DOMContentLoaded', resolve, {once:true});
+  }) : Promise.resolve();
+  Promise.all([controlled, parsed]).then(() => {
+    const scripts = entries.map(url => new Promise(resolve => {
+      const script = document.createElement('script');
+      script.async = false;
+      script.onload = script.onerror = resolve;
+      script.src = url;
+      document.head.append(script);
+    }));
+    if (registration) {
+      Promise.all(scripts).then(() => registration).then(result => {
+        if (result) worker.ready.then(controller => controller.active?.postMessage('warm-shell'));
+      }).catch(() => {});
+    }
+  });
+})();
+  </script>
 </head>
 <body>
   <div id="game">
