@@ -8,13 +8,13 @@
   <meta name="theme-color" content="#203930">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/style.css?v=4">
+  <link rel="stylesheet" href="assets/style.css?v=5">
   <script>
 (() => {
-  const entries = ["assets/scene-data.js?v=4","assets/renderer.js?v=4","assets/original.js?v=4","assets/water-travel.js?v=4","assets/app.js?v=4"];
+  const entries = ["assets/scene-data.js?v=5","assets/renderer.js?v=5","assets/original.js?v=5","assets/water-travel.js?v=5","assets/app.js?v=5"];
   const worker = navigator.serviceWorker;
-  const registration = worker?.register('./sw.js?release=4').catch(() => null);
-  const updated = () => worker?.controller?.scriptURL.endsWith("sw.js?release=4");
+  const registration = worker?.register('./sw.js?release=5').catch(() => null);
+  const updated = () => worker?.controller?.scriptURL.endsWith("sw.js?release=5");
   const controlled = worker && !updated() ? new Promise(resolve => {
     const finish = () => {
       clearTimeout(timer);

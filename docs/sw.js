@@ -1,14 +1,14 @@
 "use strict";
 
-const SHELL="longyou-world-shell-v4";
+const SHELL="longyou-world-shell-v5";
 const IMAGES="longyou-world-images-v1";
 const scope=new URL(self.registration.scope);
-const shell=["./",...['style.css','scene-data.js','renderer.js','original.js','water-travel.js','app.js'].map(name=>"assets/"+name+"?v=4")];
+const shell=["./",...['style.css','scene-data.js','renderer.js','original.js','water-travel.js','app.js'].map(name=>"assets/"+name+"?v=5")];
 
 const isLightModel=path=>path.startsWith('models/')&&!path.startsWith('models/original/')&&path.endsWith('.bin');
 const isMirrored=path=>isLightModel(path)||/^(?:assets\/[^?]+|models\/textures\/[^/]+\.webp|preview\/[^/]+\.webp)$/.test(path);
 
-const mirrorRoot='https://gcore.jsdelivr.net/gh/Evelynnn0378/longyou-world-web-assets@d5278a80939646cd397def299129fee0899d32d6/docs/';
+const mirrorRoot='https://gcore.jsdelivr.net/gh/Evelynnn0378/longyou-world-web-assets@5fdd05a7480494c4741515b1bc2917ef05454560/docs/';
 let mirrorRetryAt=0;
 async function fetchAsset(request, path) {
   if (scope.hostname!=="evelynnn0378.github.io"||!mirrorRoot||!isMirrored(path)||Date.now()<mirrorRetryAt||request.headers.has('range')) return fetch(request);

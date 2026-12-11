@@ -69,7 +69,7 @@
     } catch {}
   };
   const touch = () => { dirty=true; };
-  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp"+(/^[HU]/.test(view.id)?"?v=4":"");
+  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp"+(/^[HU]/.test(view.id)?"?v=5":"");
   const world = () => data?.[activeSlug];
   const cityRoom = () => data?.park?.cityRoom;
   const placeRoom = () => activePlace==="city" ? cityRoom() : null;
