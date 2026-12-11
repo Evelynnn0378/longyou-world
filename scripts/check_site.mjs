@@ -315,7 +315,11 @@ async function verify(mobile) {
     await click(".dialog-close");
     assert(Array.from(requests.values()).some(r=>r.url.includes("/gallery/")));
     assert.equal(await gl(),0);
-    await poll(()=>value("!!navigator.serviceWorker?.controller"),"offline cache ready");
+    await poll(()=>value(`(()=> {
+      const worker=navigator.serviceWorker?.controller;
+      const shell=new URL(document.querySelector('link[rel="stylesheet"]').href);
+      return worker && new URL(worker.scriptURL).searchParams.get("release")===shell.searchParams.get("v");
+    })()`),"current offline shell after entering the scene");
     if (original) await poll(async()=>(await status()).originalCached,"original package cached",180000);
     await limit(true);
     const previousPage=await value("performance.timeOrigin");

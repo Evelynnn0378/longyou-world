@@ -401,7 +401,6 @@
   function startWorld() {
     entered=true;
     refreshQuality();
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
     changeWorld(pendingParkLink?"park":"hall");
   }
 
