@@ -180,6 +180,43 @@ async function verify(mobile) {
     }
     await screenshot("hall");
 
+    if (!mobile) {
+      // Exercise the dock and the waterline through the same controls as a visitor.
+      const setStart=index=>value(`(() => {
+        const select=document.querySelector('#walk-stop');
+        select.value=String(${index});
+        select.dispatchEvent(new Event('change'));
+      })()`);
+      const holdKey=async(key,until,reason)=>{
+        const code="Key"+key.toUpperCase();
+        await send("Input.dispatchKeyEvent",{type:"keyDown",key,code});
+        try {await poll(until,reason,20000);}
+        finally {await send("Input.dispatchKeyEvent",{type:"keyUp",key,code});}
+      };
+      const waterAction=async key=>{
+        const selector='[data-water="'+key+'"]';
+        await poll(()=>value(`!!document.querySelector('${selector}')?.offsetWidth`),key);
+        await click(selector);
+      };
+      await setStart(0);
+      await waterAction("board");
+      const dock=(await status()).camera.eye;
+      await holdKey("w",async()=>Math.abs((await status()).camera.eye[1]-dock[1])>1.2,"row from berth");
+      await waterAction("leaveBoat");
+      await holdKey("q",async()=>(await status()).world==="underwater","dive from lake");
+      await ready("underwater");
+      assert.equal((await status()).waterActivity,"swim");
+      await holdKey("e",async()=>(await status()).world==="hall","return to lake");
+      await ready("hall");
+      await setStart(1);
+      await holdKey("w",async()=>(await status()).foot[0]>5.4,"walk below main stair");
+      assert.equal((await status()).foot[2],2.4);
+      report.water_round_trip=true;
+      report.stair_underpass=true;
+      await value("document.querySelector('[data-world=hall]').click()");
+      await ready("hall");
+    }
+
     if (mobile) {
       await click('[data-mode="walk"]');
       const walk=await status();

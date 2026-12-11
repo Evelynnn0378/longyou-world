@@ -216,6 +216,7 @@ layout(location=3) in mat4 aModel;
 uniform mat4 uVP,uLightVP;
 uniform vec3 uPositionOrigin,uPositionExtent;
 uniform vec2 uUVOrigin,uUVExtent;
+uniform vec4 uBoatPose;
 uniform float uLiftZ,uWindTime,uWindAmplitude,uSwimTime;
 uniform bool uSwim;
 out vec3 vWorld,vNormal,vSurfaceWorld;
@@ -234,6 +235,9 @@ vec3 windOffset(vec3 p,float weight) {
 void main() {
   vec4 p=aModel*vec4(uPositionOrigin+aPosition*uPositionExtent,1.);
   p.z+=uLiftZ;
+  mat2 boatBasis=mat2(uBoatPose.z,uBoatPose.w,-uBoatPose.w,uBoatPose.z);
+  bool rowing=dot(uBoatPose.zw,uBoatPose.zw)>.5;
+  if (rowing) p.xy=boatBasis*p.xy+uBoatPose.xy;
   vSurfaceWorld=p.xyz;
   if (uWindAmplitude>0.) {
     float exposure=mix(.18,1.,smoothstep(5.,27.,p.z));
@@ -247,6 +251,7 @@ void main() {
   mat3 basis=mat3(aModel);
   vec3 scale2=vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2]));
   vNormal=normalize(basis*(aNormal.xyz/max(scale2,vec3(.0001))));
+  if (rowing) vNormal.xy=boatBasis*vNormal.xy;
   vWorld=p.xyz;
   vUV=uUVOrigin+aUV*uUVExtent;
   vLight=uLightVP*p;
@@ -293,7 +298,7 @@ in vec2 vUV;
 out vec4 outColor;
 uniform vec3 uEye,uSun,uFog,uHorizon,uZenith,uCloud,uColor,uLightTint;
 uniform vec3 uLeafPalette[5],uLeafGlow;
-uniform vec4 uLocalLights[10];
+uniform vec4 uLocalLights[12];
 uniform vec2 uFogRange,uResolution;
 uniform float uRough,uMetal,uAlpha,uEmission,uTileSize,uAmbient,uExposure,uTime;
 uniform float uSeasonBand,uTransmission;
@@ -484,6 +489,8 @@ void main() {
         float b=vWorld.x*.31-vWorld.y*.71+.57*cos(vWorld.x*.42);
         float caustic=pow(max(0.,sin(a+uTime*.24)*cos(b-uTime*.17)),5.);
         lit+=vec3(.16,.40,.44)*caustic*lambert*visibility*.24;
+      }
+      if (uLocalLightCount>0) {
         float warmth=0.;
         for (int i=0;i<uLocalLightCount;i++) {
           vec4 lamp=uLocalLights[i];
@@ -1006,7 +1013,7 @@ void main() {
       const weather=seasons?Object.fromEntries(Object.keys(WEATHER).map(key=>
         [key,weatherLayout(key,motion,this.reducedParticles?.51:1)])):null;
       return {slug,spec,original,liftZ:0,solid:[],glass:[],water:[],textures:new Map(),buffers:[],baseLighting,seasons,weather,
-        windAmplitude:motion?.wind?.amplitude_m,lights:new Float32Array((spec.lights||[]).slice(0,10).flat())};
+        windAmplitude:motion?.wind?.amplitude_m,lights:new Float32Array((spec.lights||[]).slice(0,12).flat())};
     }
     disposeOriginal(scene) {
       scene.disposed=true;
@@ -1150,7 +1157,7 @@ void main() {
       gl.uniform1f(pr.u.uWindTime,motion.time);
       const planes=scene.original?frustumPlanes(lighting.light):null;
       for(const part of scene.solid) {
-        if (!this.showPart(part,lighting) || part.mat.movement==="fish") continue;
+        if (!this.showPart(part,lighting) || (part.mat.movement==="fish" || part.mat.movement==="rowboat")) continue;
         const lift=part.mat.movement==="lift" ? scene.liftZ : 0;
         if (!meshVisible(part.bounds,planes,lift)) continue;
         const mask=this.readyMask(scene,part);
@@ -1272,11 +1279,13 @@ void main() {
         if (!this.showPart(part,lighting)) return;
         const {mat}=part;
         const lift=mat.movement==="lift" ? scene.liftZ : 0;
-        if (!meshVisible(part.bounds,planes,lift)) return;
+        if (mat.movement!=="rowboat" && !meshVisible(part.bounds,planes,lift)) return;
         const mask=this.readyMask(scene,part);
         if (mat.mask && !mask) return;
         this.bindSeason(u,part,lighting);
         this.bindWind(u,part,motion.amplitude);
+        if (mat.movement==="rowboat" && scene.boatPose) gl.uniform4fv(u.uBoatPose,scene.boatPose);
+        else gl.uniform4f(u.uBoatPose,0,0,0,0);
         gl.uniform1i(u.uSwim,mat.movement==="fish");
         gl.uniform1f(u.uLiftZ,lift);
         const diffuseAsset=scene.textures.get(mat.diff);

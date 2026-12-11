@@ -19,13 +19,13 @@
   const portrait=matchMedia("(orientation: portrait)");
   document.documentElement.classList.toggle("handheld",handheld);
   let motionOverride=false;
-  const options = {fov:fovPreference,speed:5,turn:60,exposure:0,fog:true,textures:true,
+  const options = {fov:fovPreference,speed:5,turn:80,exposure:0,fog:true,textures:true,
     shadows:!handheld,reflections:!handheld,map:true,
     season:"summer",motion:!motionPreference.matches};
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey)||"{}");
     if (typeof saved.speed === "number") options.speed=clamp(saved.speed,1,15);
-    if (Number.isFinite(saved.turn)) options.turn=clamp(saved.turn,30,110);
+    if (Number.isFinite(saved.turn)) options.turn=clamp(saved.turn,30,160);
     if (typeof saved.exposure === "number") options.exposure=clamp(saved.exposure,-.85,1);
     if (typeof saved.motion === "boolean") {
       options.motion=saved.motion;
@@ -69,7 +69,7 @@
     } catch {}
   };
   const touch = () => { dirty=true; };
-  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp";
+  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp"+(/^[HU]/.test(view.id)?"?v=4":"");
   const world = () => data?.[activeSlug];
   const cityRoom = () => data?.park?.cityRoom;
   const placeRoom = () => activePlace==="city" ? cityRoom() : null;
@@ -260,10 +260,55 @@
     setOrbit(eye,target);
     setFov(world().orbit.fov||fovPreference);
   }
+
+  const waterTravel=window.LongyouWaterTravel({
+    state:()=>({slug:activeSlug,spec:world(),mode,foot:walker.foot,cam:fly,scene:active,ready:!!active&&!switching}),
+    waterCamera(eye,yaw,pitch) {
+      changeMode("fly");
+      fly={eye:[...eye],yaw,pitch};
+      document.querySelector('[data-mode="fly"]').setAttribute("aria-pressed","false");
+      setFov(fovPreference);
+    },
+    walkCamera(foot,yaw,pitch) {
+      changeMode("walk");
+      placeWalker(world(),{foot,yaw,pitch});
+      setFov(fovPreference);touch();
+    },
+    cross:(slug,arrive)=>changeWorld(slug,arrive),support:findSupport,invalidate:touch
+  });
+  const destinations={
+    hall:[
+      ["湖岸码头",[-3.40,-53.2,1.31],Math.PI],
+      ["宽阶下的穿行廊",[-8.0,-24.45,2.4],0],
+      ["北汀步桥",[2.2,29.5,1.17],-Math.PI/2],
+      ["悬楼誊录半层",[-5.84,-7.4,39.63],1.02]
+    ],
+    underwater:[
+      ["外游潮闸",[0,-12.23,-28],-Math.PI/2],
+      ["潮声演武场",[48.4,1.55,-22.4],0]
+    ]
+  };
+  function listWalkStops() {
+    const places=destinations[activeSlug]||[],menu=$("walk-stop");
+    $("walk-stops").hidden=!places.length;
+    menu.length=1;
+    places.forEach(([name],i)=>menu.add(new Option(name,String(i))));
+    menu.value="";
+  }
+  $("walk-stop").onchange=event=>{
+    const key=event.target.value;
+    if(key==="" || switching)return;
+    const [,point,yaw]=destinations[activeSlug][Number(key)];
+    if(findSupport(world(),point,point[2])===null)return;
+    changeMode("walk");placeWalker(world(),{foot:[...point],yaw,pitch:0});
+    setFov(fovPreference);insideStation=Boolean(currentStation());event.target.value="";
+    canvas.focus({preventScroll:true});touch();
+  };
   function changeMode(next,reset=false) {
     if (!data || !world()) return;
     if (next!==mode || reset) exitFreeLook();
     const previous=getCamera();
+    waterTravel.stop();
     mode=next;
     for (const button of document.querySelectorAll("[data-mode]"))
       button.setAttribute("aria-pressed",String(button.dataset.mode===next));
@@ -432,7 +477,9 @@
     const label="正在载入"+spec.render.label+(original?"原精度资源":"");
     if (arrive && !keepView) transition.classList.add("cover");
     if (!modelReady && !initialError) setBusy(label);
+    if (!keepView) waterTravel.stop();
     activeSlug=slug;
+    listWalkStops();
     activePlace=room ? "city" : null;
     lookout=slug==="park"?findLookout(spec):null;
     winterNotice="";
@@ -475,6 +522,8 @@
       active=scene;
       if (keepView && cabin!==undefined) active.liftZ=cabin;
       setBusy("");
+      waterTravel.setPose(active,spec.waterTravel);
+      waterTravel.resume(arrive);
       canvas.hidden=false;
       latestResult="ready";
       if (slug==="park" && options.season==="winter") loadWinter();
@@ -665,6 +714,7 @@
   }
   function stepMotion(dt) {
     if (switching || liftMoving || dialogOpen() || !active || mode==="orbit") return;
+    if (waterTravel.update(dt,keys,options.speed)) return;
     let advance=Number(keys.has("w")||keys.has("arrowup"))-Number(keys.has("s")||keys.has("arrowdown"));
     let strafe=Number(keys.has("d")||keys.has("arrowright"))-Number(keys.has("a")||keys.has("arrowleft"));
     let rise=Number(keys.has("e"))-Number(keys.has("q"));
@@ -875,6 +925,7 @@
     $("lift-dialog").showModal();
   }
   function updateReadout(cam) {
+    waterTravel.refresh();
     $("lift-call").hidden=!currentLiftStop();
     $("station-call").hidden=!currentStation();
     $("lookout").disabled=switching || liftMoving || !active;
@@ -938,14 +989,14 @@
   }
   function rotate(dx,dy) {
     const zoom=mode==="orbit"?1:clamp(options.fov/fovPreference,.40,1.28);
-    const factor=(mode==="orbit"?.0063:.0046)*options.turn/100*zoom;
+    const factor=(mode==="orbit"?.0065:.0049)*options.turn/100*zoom;
     if (mode==="orbit") {
       orbit.yaw-=dx*factor;
       orbit.pitch=clamp(orbit.pitch+dy*factor,Math.min(-1.44,orbit.pitch),Math.max(1.53,orbit.pitch));
     } else {
       const state=mode==="walk"?walker:fly;
       state.yaw-=dx*factor;
-      state.pitch=clamp(state.pitch-dy*factor,-1.43,1.43);
+      state.pitch=clamp(state.pitch-dy*factor*.86,-1.43,1.43);
     }
     touch();
   }
@@ -1025,6 +1076,7 @@
     }
     if (dialogOpen() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
     if (event.key==="Enter" && !event.repeat) {
+      if (waterTravel.primary()) {event.preventDefault();return;}
       if (currentStation()) {
         event.preventDefault();
         chooseDestination();
@@ -1178,7 +1230,7 @@
 
   window.longyou = Object.freeze({
     status() { return {world:activeSlug,place:activePlace,mode,ready:latestResult==="ready"&&!switching,rendered,
-      foot:[...walker.foot],camera:getCamera(),orbitDistance:orbit.distance,fov:options.fov,portal:stage.dataset.crossed,
+      waterActivity:waterTravel.activity,foot:[...walker.foot],camera:getCamera(),orbitDistance:orbit.distance,fov:options.fov,portal:stage.dataset.crossed,
       season:activeSlug==="park"?options.season:null,error:latestResult!=="ready"?latestResult:"",
       winterReady:Boolean(active?.winterLoaded),landscapeRequired:$("game").inert,fps,
       quality:active ? active.original ? "original" : "light" : null,

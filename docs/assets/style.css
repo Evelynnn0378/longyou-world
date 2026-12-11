@@ -338,3 +338,11 @@ dialog::backdrop { background: #0b1c19d9; backdrop-filter: blur(5px); }
   .handheld .season-select, .handheld #lookout { backdrop-filter: none; }
   .handheld #dialog-image { max-height: 62dvh; }
 }
+
+#water-actions {position:absolute;left:28px;bottom:118px;z-index:3;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 60px)}
+#water-actions[hidden],#water-actions button[hidden],#walk-stops[hidden]{display:none}
+#water-actions button {background:#23443f;color:#fff6d9;border:1px solid #c6b991;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+#water-actions button:hover,#water-actions button:focus-visible {background:#385747}
+#walk-stops {display:flex;align-items:center;gap:8px;margin:8px 0 16px}
+#walk-stop {font:inherit;flex:1;min-width:0;padding:5px;color:inherit;background:transparent;border:1px solid #a7b3a7;border-radius:4px}
+@media(max-width:760px),(pointer:coarse){#water-actions {left:auto;right:12px;bottom:98px;justify-content:flex-end;max-width:65%}#water-actions button {padding:6px 8px}}

@@ -8,21 +8,22 @@
   <meta name="theme-color" content="#203930">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/style.css?v=3">
+  <link rel="stylesheet" href="assets/style.css?v=4">
   <script>
 (() => {
-  const entries = ["assets/scene-data.js?v=3","assets/renderer.js?v=3","assets/original.js?v=3","assets/app.js?v=3"];
+  const entries = ["assets/scene-data.js?v=4","assets/renderer.js?v=4","assets/original.js?v=4","assets/water-travel.js?v=4","assets/app.js?v=4"];
   const worker = navigator.serviceWorker;
-  const registration = worker?.register('./sw.js').catch(() => null);
-  const controlled = worker && !worker.controller ? new Promise(resolve => {
+  const registration = worker?.register('./sw.js?release=4').catch(() => null);
+  const updated = () => worker?.controller?.scriptURL.endsWith("sw.js?release=4");
+  const controlled = worker && !updated() ? new Promise(resolve => {
     const finish = () => {
       clearTimeout(timer);
       worker.removeEventListener('controllerchange', finish);
       resolve();
     };
-    const timer = setTimeout(finish, 1400);
+    const timer = setTimeout(finish, 2200);
     worker.addEventListener('controllerchange', finish, {once:true});
-    registration.then(result => { if (!result || worker.controller) finish(); });
+    registration.then(result => { if (!result || updated()) finish(); });
   }) : Promise.resolve();
   const parsed = document.readyState === 'loading' ? new Promise(resolve => {
     document.addEventListener('DOMContentLoaded', resolve, {once:true});
@@ -100,6 +101,7 @@
         </div>
       </div>
       <button type="button" id="lift-call" hidden>乘观光电梯 <kbd>Enter</kbd></button>
+      <div id="water-actions" role="group" aria-label="水域行动" hidden><button type="button" data-water="board" hidden>上船划桨</button><button type="button" data-water="swim" hidden>入水游泳</button><button type="button" data-water="skim" hidden>踏水</button><button type="button" data-water="land" hidden>靠岸步行</button><button type="button" data-water="leaveBoat" hidden>下船游泳</button><button type="button" data-water="enterLock" hidden>入闸进馆</button><button type="button" data-water="exitLock" hidden>出闸潜游</button></div>
       <button type="button" id="station-call" hidden>使用传送阵 <kbd>Enter</kbd></button>
       <div class="touch-pad" aria-label="移动">
         <button type="button" data-hold="w" aria-label="前进">↑</button>
@@ -137,9 +139,10 @@
         <div id="image-list"></div>
       </div>
       <div id="control-panel" hidden>
+        <label id="walk-stops" hidden>步行起点 <select id="walk-stop"><option value="">选择位置</option></select></label>
         <label class="slider"><span>视场角</span><output id="fov-value"></output><input id="fov" type="range" min="10" max="100" step="1" value="54"></label>
         <label class="slider"><span>移动速度</span><output id="speed-value"></output><input id="speed" type="range" min="1" max="15" step=".5" value="4.5"></label>
-        <label class="slider"><span>视角灵敏度</span><output id="turn-value"></output><input id="turn" type="range" min="30" max="110" step="5" value="60"></label>
+        <label class="slider"><span>视角灵敏度</span><output id="turn-value"></output><input id="turn" type="range" min="30" max="160" step="5" value="80"></label>
         <label class="slider"><span>曝光</span><output id="exposure-value"></output><input id="exposure" type="range" min="-.85" max="1" step=".05" value="0"></label>
         <label class="toggle"><input id="fog" type="checkbox" checked>远景空气透视</label>
         <label class="toggle"><input id="textures" type="checkbox" checked>表面纹理</label>
