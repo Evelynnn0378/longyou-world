@@ -1,6 +1,6 @@
 # 龙游世界
 
-[进入三维游览](https://evelynnn0378.github.io/longyou-world/?v=6)
+[进入三维游览](https://evelynnn0378.github.io/longyou-world/?v=7)
 
 电脑上点一下画面即可用鼠标或触控板滑动转向，按 Esc 返回面板。方向键或 WASD 移动，飞行时用 Q / E 升降。滚轮和双指捏合都可缩放。手机横转后可使用屏幕方向键和触摸转向。
 
@@ -8,11 +8,13 @@
 
 龙游会馆的码头可上船、踏水或游泳。船上用 W、S 划桨，A、D 转舵，游泳时用 Q 下潜、E 上浮。水下会馆南侧的玻璃潮闸通向接引厅，从二层书阁向东可进入潮声演武场。面板的「场景调试 → 步行起点」可定位码头、阶下廊、北汀双桥、誊录半层和赛场。
 
+会馆可从朱亭、莲盘折阶登上主台，西阶通往单檐亭，东桥通往双檐亭。风息公园和龙游城市共用城南街区。在「面板 → 场景调试 → 步行起点」选择城南商业街、百货前广场、过街天桥、伤心楼顶、工地参观廊或双塔机下。两台塔机在线展示停机姿态，回转、小车和卷扬控制保存在 Blender 制作工程内。
+
 ## 资源
 
 首次打开时可以选择「轻量进入」或「下载原精度包」，之后可在顶栏「画质」切换。浏览器会记住选择。
 
-- 轻量版按场景下载精简的网格。会馆约 0.84 MB，公园约 1.87 MB，冬季雾凇约 0.56 MB，水下会馆约 0.45 MB。
+- 轻量版按场景下载精简的网格。会馆约 1.37 MB，公园约 1.96 MB，冬季雾凇约 0.59 MB，水下会馆约 0.45 MB。
 - 原精度包约 167 MB，包含原始网页模型的完整三角面、原尺寸树木与建筑立面贴图、1024 × 1024 材质纹理及冬季雾凇。当前场景优先加载，其余场景随后下载到浏览器缓存。切回轻量会停止剩余的原精度下载。
 
 设定图按需加载。浏览器允许缓存时，已下载的场景可以断网重访。完整可编辑数模和原尺寸图册保存在制作目录。
@@ -38,6 +40,7 @@ clang++ -O3 -std=c++17 -shared -I scripts/vendor/meshoptimizer \
 python3 scripts/pack_worlds.py "$project" docs --simplifier "$longyou_build/simplify.dylib" \
   --canopies "$longyou_build/canopies.npz"
 python3 scripts/pack_original.py "$project" docs
+node scripts/verify_routes.mjs docs/assets/scene-data.js
 node scripts/check_site.mjs docs "$longyou_build" desktop
 node scripts/check_site.mjs docs "$longyou_build" original
 ```

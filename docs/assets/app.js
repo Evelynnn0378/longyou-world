@@ -69,7 +69,7 @@
     } catch {}
   };
   const touch = () => { dirty=true; };
-  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp"+(/^[HU]/.test(view.id)?"?v=5":"");
+  const imageUrl = (view,thumb=false) => (thumb?"preview/":"gallery/")+encodeURIComponent(view.id)+".webp"+(/^(H|PX)/.test(view.id)?"?v=7":(/^U/.test(view.id)?"?v=5":""));
   const world = () => data?.[activeSlug];
   const cityRoom = () => data?.park?.cityRoom;
   const placeRoom = () => activePlace==="city" ? cityRoom() : null;
@@ -277,11 +277,17 @@
     cross:(slug,arrive)=>changeWorld(slug,arrive),support:findSupport,invalidate:touch
   });
   const destinations={
+    park:(data?.park?.district?.stops || []).map(([name,foot,yaw],i)=>
+      [name,foot,yaw,[.14,.26,.03,-.07,.37,.57][i]||0]),
     hall:[
       ["湖岸码头",[-3.40,-53.2,1.31],Math.PI],
       ["宽阶下的穿行廊",[-8.0,-24.45,2.4],0],
       ["北汀步桥",[2.2,29.5,1.17],-Math.PI/2],
-      ["悬楼誊录半层",[-5.84,-7.4,39.63],1.02]
+      ["悬楼誊录半层",[-5.84,-7.4,52.98],1.02],
+      ["朱亭转台",[-10.93,-17.85,15.75],1.12,.19],
+      ["莲盘回折",[13.85,-12.10,20.45],-3.00,.32],
+      ["西侧单檐亭",[-38.69,0,27.92],0,.38],
+      ["东侧双檐亭",[35.9,0,37.35],Math.PI,.18]
     ],
     underwater:[
       ["外游潮闸",[0,-12.23,-28],-Math.PI/2],
@@ -298,9 +304,9 @@
   $("walk-stop").onchange=event=>{
     const key=event.target.value;
     if(key==="" || switching)return;
-    const [,point,yaw]=destinations[activeSlug][Number(key)];
+    const [,point,yaw,pitch=0]=destinations[activeSlug][Number(key)];
     if(findSupport(world(),point,point[2])===null)return;
-    changeMode("walk");placeWalker(world(),{foot:[...point],yaw,pitch:0});
+    changeMode("walk");placeWalker(world(),{foot:[...point],yaw,pitch});
     setFov(fovPreference);insideStation=Boolean(currentStation());event.target.value="";
     canvas.focus({preventScroll:true});touch();
   };
@@ -711,6 +717,43 @@
     changeWorld(slug,{foot,yaw,pitch:walker.pitch});
     return true;
   }
+  // Index static collision volumes locally, independent of the mesh quality.
+  // Use small sweeps even on low frame rates, with sliding along the free axis.
+  const airCells=new WeakMap();
+  function airContacts(spec,point) {
+    if(!spec.flightBounds?.length)return [];
+    let index=airCells.get(spec);
+    const key=(x,y)=>Math.floor(x/12)*4096+Math.floor(y/12);
+    if(!index) {
+      index=new Map();
+      for(const box of spec.flightBounds) {
+        for(let i=Math.floor((box[0]-.15)/12);i<=Math.floor((box[3]+.15)/12);i++)
+          for(let j=Math.floor((box[1]-.15)/12);j<=Math.floor((box[4]+.15)/12);j++){
+            const cell=i*4096+j;
+            if(!index.has(cell))index.set(cell,[]);
+            index.get(cell).push(box);
+          }
+      }
+      airCells.set(spec,index);
+    }
+    return index.get(key(point[0],point[1]))||[];
+  }
+  function airStep(spec,eye,delta){
+    if(!spec.flightBounds?.length)return add(eye,delta);
+    const pos=eye.slice();
+    const insideBox=(p,b)=>p[0]>b[0]-.13&&p[0]<b[3]+.13&&
+      p[1]>b[1]-.13&&p[1]<b[4]+.13&&p[2]>b[2]-.13&&p[2]<b[5]+.13;
+    const steps=Math.max(1,Math.ceil(Math.hypot(...delta)/.115));
+    for(let k=0;k<steps;k++)for(let axis=0;axis<3;axis++){
+      if(!delta[axis])continue;
+      const next=pos.slice();
+      next[axis]+=delta[axis]/steps;
+      // A saved viewpoint inside an approximate volume must still be able to exit.
+      if(!airContacts(spec,next).some(box=>insideBox(next,box)&&!insideBox(pos,box)))
+        pos[axis]=next[axis];
+    }
+    return pos;
+  }
   function stepMotion(dt) {
     if (switching || liftMoving || dialogOpen() || !active || mode==="orbit") return;
     if (waterTravel.update(dt,keys,options.speed)) return;
@@ -724,18 +767,23 @@
     const direction=norm(add(add(scale(f,advance),scale(r,strafe)),[0,0,mode==="fly"?rise:0]));
     const movement=scale(direction,dt*options.speed*(keys.has("shift")?1.70:1)*(mode==="fly"?3.4:1));
     if (mode==="fly") {
-      fly.eye=add(fly.eye,movement);
+      fly.eye=airStep(world(),fly.eye,movement);
       for(let i=0;i<2;i++) fly.eye[i]=clamp(fly.eye[i],-430,430);
       const [low,high]=world().render.flyZ || [.3,270];
       fly.eye[2]=clamp(fly.eye[2],low,high);
     } else {
-      const from=walker.foot, proposed=add(from,movement);
-      if (crossPortal(from,proposed)) return;
-      for(const wx of [proposed,[proposed[0],from[1],from[2]],[from[0],proposed[1],from[2]]]) {
-        const floor=findSupport(world(),wx,from[2]);
-        if (floor===null) continue;
-        walker.foot=[wx[0],wx[1],floor];
-        break;
+      const steps=Math.max(1,Math.ceil(Math.hypot(...movement)/.105));
+      const one=scale(movement,1/steps);
+      for(let i=0;i<steps;i++){
+        const from=walker.foot, proposed=add(from,one);
+        if(crossPortal(from,proposed))return;
+        for(const wx of [proposed,[proposed[0],from[1],from[2]],[from[0],proposed[1],from[2]]]){
+          const floor=findSupport(world(),wx,from[2]);
+          if(floor===null)continue;
+          walker.foot=[wx[0],wx[1],floor];
+          break;
+        }
+        if(walker.foot===from)break;
       }
       const onStation=Boolean(currentStation());
       if (onStation && !insideStation) chooseDestination();
@@ -745,7 +793,8 @@
   }
   function mapCamera(cam) {
     const map=$("minimap"), ctx=map.getContext("2d"), {width:w,height:h}=map;
-    const [x0,y0,x1,y1]=placeRoom()?.map || world().render.map;
+    const south=world().district && cam.eye[0]>40 && cam.eye[1]<-105;
+    const [x0,y0,x1,y1]=south ? world().district.map : (placeRoom()?.map || world().render.map);
     const size=Math.min((w-20)/(x1-x0),(h-19)/(y1-y0));
     const project=([x,y]) => [
       (x-(x0+x1)/2)*size + w/2,

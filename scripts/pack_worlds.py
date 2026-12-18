@@ -247,9 +247,14 @@ def make_world(source, slug, output, reduce, canopies):
             key, mat = part_class(slug, part), part["mat"]
             preserve = key == "building"
             error = .18 if preserve else .084 if key in ("plant", "twig", "grass") else .047
-            if (mat.get("movement") == "lift" or mat["name"].startswith("观景") or
+            if (mat.get("movement") == "lift" or mat["name"].startswith("城南 · ") or mat["name"].startswith("观景") or
                     mat["alpha"] < .999 or (preserve and mat.get("diff"))):
                 goal = part["count"] // 3
+            # Keep narrow rails and posts under the finials, even in the light pack.
+            if slug == "hall" and mat["name"].startswith(("深墨青梁柱", "紫檀色包边木", "老木露端", "旧木暖灰")):
+                goal = part["count"] // 3
+            if slug == "hall" and mat["name"].startswith(("青绿梁枋与格子栏芯", "青铜绿勾边与龙骨")):
+                error = .038
             selected, index = compact_mesh(reduce, verts, indices, goal, error, preserve, bool(mat.get("diff")))
             bundle.add(selected, index, transforms, part["center"], part["mat"])
             del verts, indices, transforms

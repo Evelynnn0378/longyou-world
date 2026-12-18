@@ -235,10 +235,30 @@ async function verify(mobile) {
       await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
     }
+    const visitStops=async (world,begin,count)=>{
+      const stops=await value("Array.from(document.querySelector('#walk-stop').options,o=>o.textContent).slice(1)");
+      assert.equal(stops.length,count);
+      for(let index=begin;index<count;index++){
+        const current=(await status()).rendered;
+        await value("(()=>{const m=document.querySelector('#walk-stop');m.value='"+index+"';m.dispatchEvent(new Event('change'))})()");
+        const shot=await ready(world,current);
+        assert.equal(shot.mode,"walk");
+        assert(shot.foot.every(Number.isFinite));
+        if(world==="park"){
+          const foot=await value("LONGYOU_WORLD.park.district.stops["+index+"][1]");
+          assert(Math.hypot(...foot.map((val,k)=>val-shot.foot[k]))<.19,stops[index]);
+        }
+        assert.equal(await gl(),0);
+        if(index===3||index===4||index===count-1)await screenshot(world+"-stop-"+index);
+      }
+      report[world+"_walk_stops"]=stops.slice(begin);
+    };
+    if(!mobile)await visitStops("hall",3,8);
     const parkStart=Date.now(), hallFrames=(await status()).rendered;
     await click('[data-world="park"]');
     const park=await ready("park",hallFrames);
     report.park_s=+((Date.now()-parkStart)/1000).toFixed(2);
+    if(!mobile)await visitStops("park",0,6);
     await value("window.longyou.seek('S223')");
     await delay(450);
     await screenshot("park");
