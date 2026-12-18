@@ -1,6 +1,6 @@
 # 龙游世界
 
-[进入三维游览](https://evelynnn0378.github.io/longyou-world/?v=7)
+[进入三维游览](https://evelynnn0378.github.io/longyou-world/?v=8)
 
 电脑上点一下画面即可用鼠标或触控板滑动转向，按 Esc 返回面板。方向键或 WASD 移动，飞行时用 Q / E 升降。滚轮和双指捏合都可缩放。手机横转后可使用屏幕方向键和触摸转向。
 
